@@ -278,6 +278,46 @@ class BranchReportTest(unittest.TestCase):
             self.assertIn(feature, content)
             self.assertIn(integration, content)
 
+    def test_report_includes_remote_tracking_merges(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            remote = root / "remote.git"
+            repo = root / "repo"
+
+            git(root, "init", "--bare", str(remote))
+            repo.mkdir(parents=True, exist_ok=True)
+            git(repo, "init", "-b", "master")
+            git(repo, "config", "user.name", "Codex Test")
+            git(repo, "config", "user.email", "codex-test@example.com")
+            git(repo, "remote", "add", "origin", str(remote))
+            (repo / "README.md").write_text("m1\n", encoding="utf-8")
+            git(repo, "add", "README.md")
+            git(repo, "commit", "-m", "m1")
+            git(repo, "push", "-u", "origin", "master")
+
+            feature = "feature_remote_merge_20260319"
+            integration = "dev_9.1.0_20260319"
+            git(repo, "checkout", "-b", feature)
+            (repo / "f.txt").write_text("f\n", encoding="utf-8")
+            git(repo, "add", "f.txt")
+            git(repo, "commit", "-m", "feature commit")
+            git(repo, "push", "-u", "origin", feature)
+            git(repo, "checkout", "-b", integration, "master")
+            git(repo, "merge", "--no-ff", "--no-edit", f"origin/{feature}")
+            git(repo, "commit", "--allow-empty", "-m", f"[DREO-MERGE] {integration} <- {feature}")
+            git(repo, "checkout", "master")
+
+            previous = Path.cwd()
+            try:
+                os.chdir(repo)
+                bm.clear_report_cache()
+                events = bm.collect_report_events()
+            finally:
+                os.chdir(previous)
+
+            merges = [e for e in events if e['kind'] == 'merge']
+            self.assertIn((feature, integration), [(e['source'], e['target']) for e in merges])
+
     def test_report_does_not_fail_when_tracked_branch_was_deleted_everywhere(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"
