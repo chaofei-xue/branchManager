@@ -261,10 +261,19 @@ def copy_package(source: Path, target: Path) -> bool:
         return False
     if target.exists() and target.resolve() == source.resolve():
         return True
-    # 整体替换，避免旧版本遗留的模块文件被继续导入
+    # 先完整复制到临时目录，再整体替换：复制中途失败不会破坏已安装版本，
+    # 也不会留下旧版本遗留的模块文件。
+    staging = target.with_name(f".{target.name}.new")
+    backup = target.with_name(f".{target.name}.old")
+    for leftover in (staging, backup):
+        if leftover.exists():
+            shutil.rmtree(leftover)
+    shutil.copytree(source, staging, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     if target.exists():
-        shutil.rmtree(target)
-    shutil.copytree(source, target, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        target.rename(backup)
+    staging.rename(target)
+    if backup.exists():
+        shutil.rmtree(backup)
     success(f"已安装业务代码包: {target}")
     return True
 
@@ -517,8 +526,9 @@ def install_or_update(args: argparse.Namespace, action: str) -> None:
     ensure_dir(paths["install_dir"])
     ensure_dir(paths["bin_dir"])
 
-    copy_main_script(paths["source"], paths["target_script"])
+    # 先装业务代码包，再装入口脚本，避免出现「新入口 + 缺包」的中间状态
     copy_package(paths["package_source"], paths["target_package"])
+    copy_main_script(paths["source"], paths["target_script"])
     copy_optional_script(paths["report_template_source"], paths["target_report_template"], "报告模板脚本")
     launchers = install_launchers(paths["bin_dir"], paths["target_script"])
     if copy_optional_script(paths["operate_source"], paths["target_operate_script"], "参数化操作脚本"):

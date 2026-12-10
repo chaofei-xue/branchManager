@@ -111,9 +111,36 @@ class BranchInstallTest(unittest.TestCase):
             self.assertTrue((paths["target_package"] / "app_version.py").exists())
             self.assertFalse((paths["target_package"] / "old_module.py").exists())
 
+            leftovers = [p.name for p in paths["install_dir"].iterdir() if p.name.startswith(".dreo_bm")]
+            self.assertEqual(leftovers, [])
+
             installer.uninstall(args)
             self.assertFalse(paths["target_package"].exists())
             self.assertTrue(package.exists())
+
+    def test_failed_package_copy_keeps_installed_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = self.make_args(root)
+            package = args.source.with_name("dreo_bm")
+            package.mkdir()
+            (package / "__init__.py").write_text("", encoding="utf-8")
+            (package / "app_version.py").write_text('APP_VERSION = "2.0.0"\n', encoding="utf-8")
+            installer.install_or_update(args, installer.ACTION_INSTALL)
+            paths = installer.resolve_paths(args)
+            installed_script = paths["target_script"].read_text(encoding="utf-8")
+
+            (package / "app_version.py").write_text('APP_VERSION = "2.0.1"\n', encoding="utf-8")
+            args.source.write_text("print('new entry')\n", encoding="utf-8")
+            with mock.patch.object(installer.shutil, "copytree", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    installer.install_or_update(args, installer.ACTION_UPDATE)
+
+            self.assertEqual(
+                (paths["target_package"] / "app_version.py").read_text(encoding="utf-8"),
+                'APP_VERSION = "2.0.0"\n',
+            )
+            self.assertEqual(paths["target_script"].read_text(encoding="utf-8"), installed_script)
 
     def test_activation_command_matches_shell(self) -> None:
         bin_dir = Path("/tmp/demo-bin")
