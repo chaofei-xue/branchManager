@@ -5,12 +5,30 @@ from dreo_bm import git_ops, merge, ui
 
 # ─── 功能 4：删除分支 ────────────────────────────────────────────
 
+def _unmerged_refs(branch, base_ref, check_local, check_remote):
+    """返回 branch 在本地 / 远端中尚未合入 base_ref 的引用；没有主干时全部视为未合入。"""
+    refs = []
+    if check_local:
+        refs.append(branch)
+    if check_remote:
+        refs.append(f"{git_ops.get_default_remote()}/{branch}")
+    if not base_ref:
+        return refs
+    return [
+        ref for ref in refs
+        if not git_ops.run_git('merge-base', '--is-ancestor', ref, base_ref)[0]
+    ]
+
+
 def delete_named_branches(branches, include_remote=False):
     local_branches = set(git_ops.get_local_branches())
     remote_branches = set(git_ops.get_remote_branches()) if include_remote else set()
     current = git_ops.get_current_branch()
     base = git_ops.get_master_branch()
     protected = {current, base}
+    # 「已合入」只认主干（远端优先）；不能依赖 git branch -d，它在设置了 upstream 时
+    # 只检查是否已推送，未合入主干的提交也会被删掉。
+    base_ref = git_ops.branch_source_ref(base) if base else None
 
     succeeded, failed = [], []
     for branch in branches:
@@ -19,47 +37,53 @@ def delete_named_branches(branches, include_remote=False):
             ui.note(f"受保护分支，已跳过: {branch}", 'warn')
             continue
 
+        has_local = branch in local_branches
+        has_remote = include_remote and branch in remote_branches
+        if not has_local and not has_remote:
+            failed.append(branch)
+            ui.note(f"未找到分支，已跳过: {branch}", 'warn')
+            continue
+
+        unmerged = _unmerged_refs(branch, base_ref, has_local, has_remote)
+        if unmerged:
+            target = base or '主干'
+            ui.note(f"[{branch}] 有未合入 {target} 的提交（{', '.join(unmerged)}），无法安全删除。", 'warn')
+            if not ui.confirm(f"强制删除 [{branch}]？（未合入 {target} 的提交将丢失）"):
+                failed.append(branch)
+                print(f"  {ui.icon_slot(ui.UI['skip'], '33')} 已跳过: {branch}")
+                continue
+
         local_deleted = False
         remote_deleted = False
 
-        if branch in local_branches:
-            ok, _, err = git_ops.run_git('branch', '-d', branch)
+        if has_local:
+            # 合入检查已在上面完成（或用户已确认强制删除），这里统一用 -D，
+            # 避免 -d 按 upstream / HEAD 判断得出与主干无关的结果。
+            ok, _, err = git_ops.run_git('branch', '-D', branch)
             if not ok:
-                ui.note(f"[{branch}] 包含未合并的提交，无法安全删除。", 'warn')
-                if ui.confirm(f"强制删除 [{branch}]？（提交将丢失）"):
-                    ok, _, err = git_ops.run_git('branch', '-D', branch)
-                else:
-                    failed.append(branch)
-                    print(f"  {ui.icon_slot(ui.UI['skip'], '33')} 已跳过: {branch}")
-                    continue
-
-            if ok:
-                local_deleted = True
-                ui.note(f"本地已删除: {branch}", 'success')
-            else:
                 failed.append(branch)
                 ui.note(f"删除失败: {err}", 'error')
                 continue
+            local_deleted = True
+            ui.note(f"本地已删除: {branch}", 'success')
 
-        if include_remote and branch in remote_branches:
+        if has_remote:
             remote = git_ops.get_default_remote()
             rok, _, rerr = git_ops.run_git('push', remote, '--delete', branch)
             if rok:
                 remote_deleted = True
                 ui.note(f"远端已删除: {branch}", 'success')
             else:
-                ui.note(f"远端删除失败: {rerr}", 'warn')
+                ui.note(f"远端删除失败: {rerr}", 'error')
+                failed.append(f"{branch}（本地已删除，远端删除失败）" if local_deleted else branch)
+                continue
 
-        if local_deleted or remote_deleted:
-            details = []
-            if local_deleted:
-                details.append('本地')
-            if remote_deleted:
-                details.append('远端')
-            succeeded.append(f"{branch}（{' + '.join(details)}）")
-        else:
-            failed.append(branch)
-            ui.note(f"删除失败: {branch}", 'error')
+        details = []
+        if local_deleted:
+            details.append('本地')
+        if remote_deleted:
+            details.append('远端')
+        succeeded.append(f"{branch}（{' + '.join(details)}）")
 
     rows = []
     if succeeded:
