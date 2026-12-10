@@ -13,7 +13,7 @@ from dreo_bm import constants, git_ops, ui
 # ─── 分支报告 ────────────────────────────────────────────────────
 
 REPORT_TRACKING_RE = re.compile(r"^\[DREO-MERGE\]\s+(\S+)\s+<-\s+(.+)$")
-REPORT_MERGE_RE = re.compile(r"^Merge (?:remote-tracking )?branch '(.+?)' into (.+)$")
+REPORT_MERGE_RE = re.compile(r"^Merge (?:remote-tracking )?branch '(.+?)'(?: into (.+))?$")
 
 
 def report_parse_merge_subject(subject):
@@ -21,6 +21,7 @@ def report_parse_merge_subject(subject):
 
     开发分支按「远端优先」合并时，标题为 Merge remote-tracking branch '<remote>/<branch>'，
     这里去掉远端前缀，让报告里的分支名与本地 / 追踪记录一致。
+    合并到 master/main 时 git 默认省略 " into <目标>"，此时目标返回 None，由调用方推断。
     """
     match = REPORT_MERGE_RE.match(subject)
     if not match:
@@ -189,6 +190,14 @@ def report_first_unique_commits(base, branch):
 
 def report_base_first_parent_commits(base):
     return report_read_commits('--reverse', '--first-parent', '--no-merges', base)
+
+
+def report_base_first_parent_merge_shas(base):
+    """主干第一父链上的合并提交；标题省略目标分支时，用于判断是否合入了主干。"""
+    return {
+        commit['sha']
+        for commit in report_read_commits('--first-parent', '--merges', report_ref_name(base))
+    }
 
 
 def report_merge_commits():
@@ -398,6 +407,7 @@ def collect_report_events():
             parsed = report_parse_merge_subject(commit['subject'])
             if parsed:
                 source, target = parsed
+                target = target or current
                 if target != current:
                     continue
             else:
@@ -577,6 +587,7 @@ def collect_report_events():
                 'target': branch if index == 0 else '',
             })
 
+    base_merge_shas = None
     for commit in report_merge_commits():
         if start_sha and not report_commit_descends_from(start_sha, commit['sha']):
             continue
@@ -584,6 +595,12 @@ def collect_report_events():
         if not parsed:
             continue
         source, target = parsed
+        if target is None:
+            if base_merge_shas is None:
+                base_merge_shas = report_base_first_parent_merge_shas(base)
+            if commit['sha'] not in base_merge_shas:
+                continue
+            target = base
         events.append({
             'timestamp': commit['timestamp'],
             'sha': commit['sha'],
