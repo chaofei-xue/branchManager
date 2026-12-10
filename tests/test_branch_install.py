@@ -142,6 +142,61 @@ class BranchInstallTest(unittest.TestCase):
             )
             self.assertEqual(paths["target_script"].read_text(encoding="utf-8"), installed_script)
 
+    def install_with_package(self, root: Path) -> tuple[argparse.Namespace, Path, dict]:
+        args = self.make_args(root)
+        package = args.source.with_name("dreo_bm")
+        package.mkdir()
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        (package / "app_version.py").write_text('APP_VERSION = "2.0.0"\n', encoding="utf-8")
+        installer.install_or_update(args, installer.ACTION_INSTALL)
+        (package / "app_version.py").write_text('APP_VERSION = "2.0.1"\n', encoding="utf-8")
+        return args, package, installer.resolve_paths(args)
+
+    def installed_version(self, paths: dict) -> str:
+        return (paths["target_package"] / "app_version.py").read_text(encoding="utf-8")
+
+    def test_failed_package_swap_restores_previous_package(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            args, _, paths = self.install_with_package(Path(tmp))
+            real_rename = Path.rename
+
+            def flaky_rename(path: Path, target):
+                if path.name == ".dreo_bm.new":
+                    raise OSError("rename failed")
+                return real_rename(path, target)
+
+            with mock.patch.object(Path, "rename", flaky_rename):
+                with self.assertRaises(OSError):
+                    installer.install_or_update(args, installer.ACTION_UPDATE)
+
+            self.assertEqual(self.installed_version(paths), 'APP_VERSION = "2.0.0"\n')
+
+    def test_update_recovers_package_left_only_in_backup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            args, _, paths = self.install_with_package(Path(tmp))
+            _, backup = installer.package_temp_dirs(paths["target_package"])
+            paths["target_package"].rename(backup)
+
+            with mock.patch.object(installer.shutil, "copytree", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    installer.install_or_update(args, installer.ACTION_UPDATE)
+            self.assertEqual(self.installed_version(paths), 'APP_VERSION = "2.0.0"\n')
+
+            installer.install_or_update(args, installer.ACTION_UPDATE)
+            self.assertEqual(self.installed_version(paths), 'APP_VERSION = "2.0.1"\n')
+            self.assertFalse(backup.exists())
+
+    def test_uninstall_removes_package_temp_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            args, _, paths = self.install_with_package(Path(tmp))
+            for leftover in installer.package_temp_dirs(paths["target_package"]):
+                leftover.mkdir()
+
+            installer.uninstall(args)
+
+            for leftover in installer.package_temp_dirs(paths["target_package"]):
+                self.assertFalse(leftover.exists())
+
     def test_activation_command_matches_shell(self) -> None:
         bin_dir = Path("/tmp/demo-bin")
         with mock.patch.dict(os.environ, {"SHELL": "/bin/zsh"}, clear=False):

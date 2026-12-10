@@ -255,6 +255,11 @@ def copy_optional_script(source: Path, target_script: Path, label: str) -> bool:
     return True
 
 
+def package_temp_dirs(target: Path) -> tuple[Path, Path]:
+    """安装业务代码包时使用的临时目录与备份目录。"""
+    return target.with_name(f".{target.name}.new"), target.with_name(f".{target.name}.old")
+
+
 def copy_package(source: Path, target: Path) -> bool:
     if not source.is_dir():
         warn(f"未找到业务代码包，已跳过安装: {source}")
@@ -263,15 +268,23 @@ def copy_package(source: Path, target: Path) -> bool:
         return True
     # 先完整复制到临时目录，再整体替换：复制中途失败不会破坏已安装版本，
     # 也不会留下旧版本遗留的模块文件。
-    staging = target.with_name(f".{target.name}.new")
-    backup = target.with_name(f".{target.name}.old")
+    staging, backup = package_temp_dirs(target)
+    # 上次在「旧包改名为备份」之后中断：正式目录缺失，备份是唯一可用版本，先恢复
+    if not target.exists() and backup.exists():
+        backup.rename(target)
+        warn(f"检测到上次更新中断，已恢复原业务代码包: {target}")
     for leftover in (staging, backup):
         if leftover.exists():
             shutil.rmtree(leftover)
     shutil.copytree(source, staging, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     if target.exists():
         target.rename(backup)
-    staging.rename(target)
+    try:
+        staging.rename(target)
+    except OSError:
+        if backup.exists() and not target.exists():
+            backup.rename(target)
+        raise
     if backup.exists():
         shutil.rmtree(backup)
     success(f"已安装业务代码包: {target}")
@@ -583,6 +596,10 @@ def uninstall(args: argparse.Namespace) -> None:
         shutil.rmtree(paths["target_package"])
         success(f"已删除业务代码包: {paths['target_package']}")
         removed_files.append(paths["target_package"])
+    for leftover in package_temp_dirs(paths["target_package"]):
+        if leftover.is_dir():
+            shutil.rmtree(leftover)
+            removed_files.append(leftover)
     if remove_file_if_exists(paths["metadata_path"], "安装元信息"):
         removed_files.append(paths["metadata_path"])
 
