@@ -397,6 +397,9 @@ class RemoteBranchSupportTest(unittest.TestCase):
         run_flow(self.repo, bm.create_feature_branch, ["1", "relver", "版本校验", "n"])
         git(self.repo, "checkout", "master")
         self.tag_version("3.0.0")
+        self.tag_version("2.10.0")
+        # 本地未推送的更大 Tag 不应作为远端最新版本提示
+        git(self.repo, "tag", "9.0.0", "master")
 
         _, output = run_flow(
             self.repo,
@@ -404,6 +407,7 @@ class RemoteBranchSupportTest(unittest.TestCase):
             ["2", "3.1.0_login", "3.0.0", "3.1.0", "all", "y", "n"],
         )
 
+        self.assertIn("远端当前最新版本: 3.0.0", output)
         self.assertIn("版本号格式必须是 数字.数字.数字", output)
         self.assertIn("版本 Tag [3.0.0] 已存在", output)
         self.assertIn(f"已创建集成分支: release_3.1.0_{TEST_DATE}", output)
@@ -423,6 +427,7 @@ class RemoteBranchSupportTest(unittest.TestCase):
             ["2", "5.0.0", "all", "y", "n"],
         )
 
+        self.assertIn("远端暂无「数字.数字.数字」格式的版本 Tag。", output)
         self.assertIn(f"已创建集成分支: {release}", output)
         self.assertIn(release, self.local_branches())
 

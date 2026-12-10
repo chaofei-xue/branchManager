@@ -45,6 +45,11 @@ def _read_release_branch_name():
     remote_tags = git_ops.get_remote_version_tags()
     if remote_tags is None:
         return None
+    latest = git_ops.latest_version(remote_tags)
+    if latest:
+        ui.note(f"远端当前最新版本: {latest}", 'tip')
+    else:
+        ui.note("远端暂无「数字.数字.数字」格式的版本 Tag。", 'tip')
     remote_tags = set(remote_tags)
     date_suffix = constants.today_str()
     while True:
