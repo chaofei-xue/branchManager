@@ -1,5 +1,7 @@
 """合并与冲突处理，以及集成分支合并的公共步骤。"""
 
+from pathlib import Path
+
 from dreo_bm import git_ops, markers, ui
 
 
@@ -50,14 +52,22 @@ def _has_merge_conflict(stdout, stderr):
     return 'CONFLICT' in combined or '冲突' in combined or git_ops.get_unmerged_files()
 
 
+def _rerere_enabled():
+    """与 git 判断规则一致：显式配置优先；未配置时只要存在 rr-cache 目录即视为开启。"""
+    _, enabled, _ = git_ops.run_git('config', '--bool', 'rerere.enabled')
+    if enabled in ('true', 'false'):
+        return enabled == 'true'
+    ok, rr_cache, _ = git_ops.run_git('rev-parse', '--git-path', 'rr-cache')
+    return ok and Path(rr_cache).is_dir()
+
+
 def _rerere_resolved_paths(unmerged):
     """返回确实已被 rerere 自动解决、可以直接 git add 的冲突文件。
 
     rerere 只处理双方都修改内容的文本冲突；二进制冲突、修改/删除冲突
     即使没有冲突标记也不能视为已解决，否则会静默丢弃其中一方的改动。
     """
-    _, enabled, _ = git_ops.run_git('config', '--bool', 'rerere.enabled')
-    if enabled != 'true':
+    if not _rerere_enabled():
         return []
     _, remaining, _ = git_ops.run_git('rerere', 'remaining')
     remaining = {line.strip() for line in remaining.splitlines() if line.strip()}

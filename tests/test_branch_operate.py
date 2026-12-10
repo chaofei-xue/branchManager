@@ -420,6 +420,44 @@ class BranchOperateTest(unittest.TestCase):
         self.assertIn("远端删除失败", result.stdout)
         self.assertTrue(self.remote_has_branch(branch))
 
+    def test_operate_reuses_rerere_resolution_when_enabled_implicitly(self) -> None:
+        (self.repo / ".git" / "rr-cache").mkdir()
+        feature_a, feature_b = self.make_conflicting_features("conflict.txt", b"A\n", b"B\n", base=b"base\n")
+        git(self.repo, "checkout", "-b", "rerere_seed", feature_a)
+        git(self.repo, "merge", feature_b, check=False)
+        (self.repo / "conflict.txt").write_text("resolved\n", encoding="utf-8")
+        git(self.repo, "add", "conflict.txt")
+        git(self.repo, "commit", "--no-edit")
+        git(self.repo, "checkout", "master")
+        git(self.repo, "branch", "-D", "rerere_seed")
+        self.assertEqual(git(self.repo, "config", "--get", "rerere.enabled", check=False), "")
+
+        result = subprocess.run(
+            [sys.executable, str(OPERATE), "2", "1", "dev", "9.9.9", feature_a, feature_b],
+            cwd=self.repo,
+            text=True,
+            capture_output=True,
+        )
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=SUCCESS"), msg=result.stdout)
+        self.assertIn("rerere 自动重用了历史解决方案", result.stdout)
+        self.assertEqual((self.repo / "conflict.txt").read_text(encoding="utf-8"), "resolved\n")
+
+    def test_operate_does_not_reuse_rerere_when_explicitly_disabled(self) -> None:
+        (self.repo / ".git" / "rr-cache").mkdir()
+        git(self.repo, "config", "rerere.enabled", "false")
+        feature_a, feature_b = self.make_conflicting_features("conflict.txt", b"A\n", b"B\n", base=b"base\n")
+
+        result = subprocess.run(
+            [sys.executable, str(OPERATE), "2", "1", "dev", "9.9.9", feature_a, feature_b],
+            cwd=self.repo,
+            text=True,
+            capture_output=True,
+        )
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"), msg=result.stdout)
+        self.assertNotIn("rerere 自动重用了历史解决方案", result.stdout)
+
     def test_operate_update_succeeds_when_tracked_branches_were_deleted(self) -> None:
         feature = "feature_deleted_20260319"
         integration = "dev_3.6.0_20260319"
