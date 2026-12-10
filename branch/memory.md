@@ -45,7 +45,7 @@
 - `dreo_bm/app_version.py` 中的：
 
 ```python
-APP_VERSION = "1.0.8"
+APP_VERSION = "1.0.9"
 ```
 
 更新版本时，只需要修改这一个值，然后重新执行安装器更新即可。
