@@ -47,6 +47,32 @@ class ModuleLayoutTest(unittest.TestCase):
                             violations.append(f"{path.name}:{node.lineno} from {node.module} import {alias.name}")
         self.assertEqual(violations, [])
 
+    def test_package_does_not_capture_sibling_functions_at_import_time(self) -> None:
+        """模块顶层或函数默认参数里引用 `<模块>.xxx` 会在导入时取走原函数，补丁之后打不到。"""
+        violations = []
+        for path in sorted(PACKAGE.rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            siblings = {
+                alias.asname or alias.name
+                for node in tree.body
+                if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("dreo_bm")
+                for alias in node.names
+            }
+            eager = []
+            for node in tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    eager.extend(node.decorator_list)
+                    eager.extend(d for d in node.args.defaults + node.args.kw_defaults if d is not None)
+                elif isinstance(node, ast.ClassDef):
+                    eager.extend(node.bases + node.decorator_list)
+                elif not isinstance(node, (ast.Import, ast.ImportFrom)):
+                    eager.append(node)
+            for expr in eager:
+                for sub in ast.walk(expr):
+                    if isinstance(sub, ast.Attribute) and isinstance(sub.value, ast.Name) and sub.value.id in siblings:
+                        violations.append(f"{path.name}:{sub.lineno} {ast.unparse(sub)}")
+        self.assertEqual(violations, [])
+
     def test_operate_patches_reach_every_caller(self) -> None:
         sentinels = {name: object() for name in OPERATE_PATCHED}
         with operate.patched_manager(**sentinels):
