@@ -191,8 +191,10 @@ class BranchOperateTest(unittest.TestCase):
         )
         self.assertNotEqual(merge_head.returncode, 0)
 
-    def make_conflicting_features(self, path: str, content_a: bytes, content_b: bytes) -> tuple[str, str]:
-        (self.repo / path).write_bytes(b"\x00base\n")
+    def make_conflicting_features(
+        self, path: str, content_a: bytes, content_b: bytes, base: bytes = b"\x00base\n"
+    ) -> tuple[str, str]:
+        (self.repo / path).write_bytes(base)
         git(self.repo, "add", path)
         git(self.repo, "commit", "-m", f"add {path}")
         git(self.repo, "push", "origin", "master")
@@ -226,6 +228,55 @@ class BranchOperateTest(unittest.TestCase):
         integration = f"dev_9.9.9_{date.today().strftime('%Y%m%d')}"
         merged_log = git(self.repo, "log", "--format=%s", integration)
         self.assertNotIn(f"origin/{feature_b}", merged_log)
+
+    def remote_has_branch(self, branch: str) -> bool:
+        return bool(git(self.repo, "ls-remote", "--heads", "origin", branch))
+
+    def test_operate_create_integration_does_not_push_when_a_branch_fails(self) -> None:
+        feature_a, feature_b = self.make_conflicting_features("conflict.txt", b"A\n", b"B\n", base=b"base\n")
+        integration = f"dev_9.9.9_{date.today().strftime('%Y%m%d')}"
+
+        result = subprocess.run(
+            [sys.executable, str(OPERATE), "2", "1", "dev", "9.9.9", feature_a, feature_b, "--push"],
+            cwd=self.repo,
+            text=True,
+            capture_output=True,
+        )
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"), msg=result.stdout)
+        self.assertIn("已跳过推送", result.stdout)
+        self.assertFalse(self.remote_has_branch(integration))
+
+    def test_operate_add_branches_does_not_push_when_a_branch_fails(self) -> None:
+        feature_a, feature_b = self.make_conflicting_features("conflict.txt", b"A\n", b"B\n", base=b"base\n")
+        integration = f"dev_9.9.9_{date.today().strftime('%Y%m%d')}"
+        created = subprocess.run(
+            [sys.executable, str(OPERATE), "2", "1", "dev", "9.9.9", feature_a, "--push"],
+            cwd=self.repo,
+            text=True,
+            capture_output=True,
+        )
+        self.assertTrue(created.stdout.strip().endswith("DREO_RESULT=SUCCESS"), msg=created.stdout)
+        remote_before = git(self.repo, "rev-parse", f"origin/{integration}")
+        feature_c = "feature_c_20260319"
+        git(self.repo, "checkout", "-b", feature_c, "master")
+        (self.repo / "clean.txt").write_text("c\n", encoding="utf-8")
+        git(self.repo, "add", "clean.txt")
+        git(self.repo, "commit", "-m", "clean c")
+        git(self.repo, "push", "-u", "origin", feature_c)
+        git(self.repo, "checkout", "master")
+
+        result = subprocess.run(
+            [sys.executable, str(OPERATE), "2", "3", integration, feature_b, feature_c, "--push"],
+            cwd=self.repo,
+            text=True,
+            capture_output=True,
+        )
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"), msg=result.stdout)
+        self.assertIn(f"合并成功: {feature_c}", result.stdout)
+        git(self.repo, "fetch", "origin")
+        self.assertEqual(git(self.repo, "rev-parse", f"origin/{integration}"), remote_before)
 
     def test_operate_update_succeeds_when_tracked_branches_were_deleted(self) -> None:
         feature = "feature_deleted_20260319"
