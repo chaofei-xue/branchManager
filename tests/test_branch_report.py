@@ -318,6 +318,49 @@ class BranchReportTest(unittest.TestCase):
             merges = [e for e in events if e['kind'] == 'merge']
             self.assertIn((feature, integration), [(e['source'], e['target']) for e in merges])
 
+    def test_report_includes_merges_into_master_without_target_in_subject(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            remote = root / "remote.git"
+            repo = root / "repo"
+
+            git(root, "init", "--bare", str(remote))
+            repo.mkdir(parents=True, exist_ok=True)
+            git(repo, "init", "-b", "master")
+            git(repo, "config", "user.name", "Codex Test")
+            git(repo, "config", "user.email", "codex-test@example.com")
+            git(repo, "remote", "add", "origin", str(remote))
+            (repo / "README.md").write_text("m1\n", encoding="utf-8")
+            git(repo, "add", "README.md")
+            git(repo, "commit", "-m", "m1")
+            git(repo, "push", "-u", "origin", "master")
+
+            remote_release = "release_1.0.0_20260319"
+            local_release = "release_1.1.0_20260320"
+            for release in (remote_release, local_release):
+                git(repo, "checkout", "-b", release, "master")
+                (repo / f"{release}.txt").write_text("r\n", encoding="utf-8")
+                git(repo, "add", f"{release}.txt")
+                git(repo, "commit", "-m", f"{release} commit")
+                git(repo, "push", "-u", "origin", release)
+                git(repo, "checkout", "master")
+                ref = f"origin/{release}" if release == remote_release else release
+                git(repo, "merge", "--no-ff", "--no-edit", ref)
+            subjects = git(repo, "log", "--merges", "--format=%s", "master").splitlines()
+            self.assertTrue(all(" into " not in subject for subject in subjects), msg=subjects)
+
+            previous = Path.cwd()
+            try:
+                os.chdir(repo)
+                bm.clear_report_cache()
+                events = bm.collect_report_events()
+            finally:
+                os.chdir(previous)
+
+            merges = [(e['source'], e['target']) for e in events if e['kind'] == 'merge']
+            self.assertIn((remote_release, "master"), merges)
+            self.assertIn((local_release, "master"), merges)
+
     def test_report_does_not_fail_when_tracked_branch_was_deleted_everywhere(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"
