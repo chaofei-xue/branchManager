@@ -5,6 +5,17 @@ from dreo_bm import constants, git_ops, markers, merge, ui
 
 # ─── 功能 2.1：创建集成分支 ───────────────────────────────────────
 
+def _skip_push_if_failed(int_branch, result):
+    """存在合并失败的开发分支时不推送，避免把只合了一部分的集成分支发布到远端。"""
+    if result and result.get('failed'):
+        ui.note(
+            f"存在合并失败的开发分支，已跳过推送 [{int_branch}]；处理冲突后可通过「添加新的开发分支」补齐再推送。",
+            'warn',
+        )
+        return True
+    return False
+
+
 def create_integration_branch():
     ui.header("2.1  创建集成分支", icon=ui.UI['create_integration'])
     git_ops.refresh_remote_refs()
@@ -114,6 +125,8 @@ def create_integration_branch():
         result = merge._merge_into_integration(int_branch, feature_branches, action_name="合并")
         if result and result['succeeded']:
             markers.write_integration_description_commit(int_branch, result['all_merged'])
+            if _skip_push_if_failed(int_branch, result):
+                return
             git_ops.offer_push_branch(
                 int_branch,
                 prompt=f"是否将更新后的集成分支 [{int_branch}] 推送到远端？",
@@ -133,6 +146,8 @@ def create_integration_branch():
     if result is not False:
         if result and result.get('succeeded'):
             markers.write_integration_description_commit(int_branch, result['all_merged'])
+        if _skip_push_if_failed(int_branch, result):
+            return
         git_ops.offer_push_branch(
             int_branch,
             set_upstream=True,
@@ -176,6 +191,8 @@ def add_branches_to_integration():
     )
     if result and result['succeeded']:
         markers.write_integration_description_commit(int_branch, result['all_merged'])
+        if _skip_push_if_failed(int_branch, result):
+            return result
         git_ops.offer_push_branch(
             int_branch,
             prompt=f"是否将更新后的集成分支 [{int_branch}] 推送到远端？",
