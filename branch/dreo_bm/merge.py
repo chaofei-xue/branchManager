@@ -152,9 +152,9 @@ def _merge_into_integration(int_branch, candidates, action_name="合并",
         else:
             failed.append(branch)
 
+    all_merged = list(dict.fromkeys(list(already_merged or []) + succeeded))
     if succeeded:
-        all_branches = list(already_merged or []) + succeeded
-        markers.write_tracking_commit(int_branch, all_branches)
+        markers.write_tracking_commit(int_branch, all_merged)
 
     rows = []
     if succeeded:
@@ -167,7 +167,7 @@ def _merge_into_integration(int_branch, candidates, action_name="合并",
         'selected': selected,
         'succeeded': succeeded,
         'failed': failed,
-        'all_merged': list(already_merged or []) + succeeded,
+        'all_merged': all_merged,
     }
 
 

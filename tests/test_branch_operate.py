@@ -313,6 +313,41 @@ class BranchOperateTest(unittest.TestCase):
         self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=SUCCESS"), msg=result.stdout)
         self.assertEqual(git(self.repo, "branch", "--list", branch), "")
 
+    def test_operate_create_integration_on_existing_remote_keeps_previous_records(self) -> None:
+        features = []
+        for name in ("a", "b"):
+            created = subprocess.run(
+                [sys.executable, str(OPERATE), "1", "feature", name, "master", "--desc", f"desc_{name}", "--push"],
+                cwd=self.repo,
+                text=True,
+                capture_output=True,
+            )
+            self.assertTrue(created.stdout.strip().endswith("DREO_RESULT=SUCCESS"), msg=created.stdout)
+            features.append(f"feature_{name}_{date.today().strftime('%Y%m%d')}")
+            git(self.repo, "checkout", "master")
+        integration = f"dev_9.9.9_{date.today().strftime('%Y%m%d')}"
+        first = subprocess.run(
+            [sys.executable, str(OPERATE), "2", "1", "dev", "9.9.9", features[0], "--push"],
+            cwd=self.repo,
+            text=True,
+            capture_output=True,
+        )
+        self.assertTrue(first.stdout.strip().endswith("DREO_RESULT=SUCCESS"), msg=first.stdout)
+        git(self.repo, "checkout", "master")
+        git(self.repo, "branch", "-D", integration)
+
+        result = subprocess.run(
+            [sys.executable, str(OPERATE), "2", "1", "dev", "9.9.9", features[1]],
+            cwd=self.repo,
+            text=True,
+            capture_output=True,
+        )
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=SUCCESS"), msg=result.stdout)
+        subjects = git(self.repo, "log", "--format=%s", integration).splitlines()
+        self.assertEqual(subjects[0], "[DREO-DESC]desc_a,desc_b")
+        self.assertEqual(subjects[1], f"[DREO-MERGE] {integration} <- {features[0]},{features[1]}")
+
     def test_operate_update_succeeds_when_tracked_branches_were_deleted(self) -> None:
         feature = "feature_deleted_20260319"
         integration = "dev_3.6.0_20260319"

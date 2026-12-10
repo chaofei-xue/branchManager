@@ -122,7 +122,10 @@ def create_integration_branch():
         ui.note(f"检测到同名远端集成分支 [{int_branch}]，将直接拉取到本地继续操作。", 'tip')
         if not git_ops.ensure_local_branch(int_branch, checkout=True):
             return
-        result = merge._merge_into_integration(int_branch, feature_branches, action_name="合并")
+        result = merge._merge_into_integration(
+            int_branch, feature_branches, action_name="合并",
+            already_merged=get_merged_feature_branches(int_branch),
+        )
         if result and result['succeeded']:
             markers.write_integration_description_commit(int_branch, result['all_merged'])
             if _skip_push_if_failed(int_branch, result):
