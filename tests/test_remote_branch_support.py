@@ -122,6 +122,11 @@ class RemoteBranchSupportTest(unittest.TestCase):
         )
         return [line for line in log.splitlines() if line.strip()]
 
+    def tag_version(self, version: str) -> None:
+        """dev 分支版本号取远端最新的版本 Tag，创建 dev 前先打一个并推送。"""
+        git(self.repo, "tag", version, "master")
+        git(self.repo, "push", "origin", version)
+
     def create_remote_feature(self, name: str, message: str) -> None:
         git(self.repo, "checkout", "master")
         git(self.repo, "checkout", "-b", name)
@@ -202,14 +207,15 @@ class RemoteBranchSupportTest(unittest.TestCase):
         git(self.repo, "checkout", "master")
         run_flow(self.repo, bm.create_feature_branch, ["1", "signup", "注册开发", "n"])
         git(self.repo, "checkout", "master")
+        self.tag_version("1.0.0")
 
         _, output = run_flow(
             self.repo,
             bm.create_integration_branch,
-            ["1", "1.0.0", "all", "y", "n"],
+            ["1", "account", "all", "y", "n"],
         )
 
-        integration = f"dev_1.0.0_{TEST_DATE}"
+        integration = f"dev_1.0.0_account_{TEST_DATE}"
         self.assertIn(f"已创建集成分支: {integration}", output)
         self.assertIn(f"已写入集成分支描述提交: {integration}", output)
         latest = git(
@@ -226,7 +232,7 @@ class RemoteBranchSupportTest(unittest.TestCase):
     def test_create_release_branch_inherits_from_dev(self) -> None:
         feature_a = f"feature_rela_{TEST_DATE}"
         feature_b = f"feature_relb_{TEST_DATE}"
-        dev_branch = f"dev_3.0.0_{TEST_DATE}"
+        dev_branch = f"dev_2.9.0_rel_{TEST_DATE}"
         release_branch = f"release_3.0.0_{TEST_DATE}"
 
         run_flow(self.repo, bm.create_feature_branch, ["1", "rela", "功能A", "n"])
@@ -234,11 +240,12 @@ class RemoteBranchSupportTest(unittest.TestCase):
         run_flow(self.repo, bm.create_feature_branch, ["1", "relb", "功能B", "n"])
         git(self.repo, "checkout", "master")
 
-        # 创建 dev 集成分支，把两个 feature 集成进去
+        # 创建 dev 集成分支，把两个 feature 集成进去；版本号取最新 Tag 2.9.0
+        self.tag_version("2.9.0")
         run_flow(
             self.repo,
             bm.create_integration_branch,
-            ["1", "3.0.0", "all", "y", "n"],
+            ["1", "rel", "all", "y", "n"],
         )
         git(self.repo, "checkout", "master")
 
@@ -266,11 +273,13 @@ class RemoteBranchSupportTest(unittest.TestCase):
         git(self.repo, "checkout", "master")
 
         # 先创建一个 dev 分支使两种选项出现
+        self.tag_version("3.9.0")
         run_flow(
             self.repo,
             bm.create_integration_branch,
-            ["1", "4.0.0", "all", "y", "n"],
+            ["1", "manual", "all", "y", "n"],
         )
+        self.assertIn(f"dev_3.9.0_manual_{TEST_DATE}", self.local_branches())
         git(self.repo, "checkout", "master")
 
         feature = f"feature_manual_{TEST_DATE}"
@@ -286,6 +295,36 @@ class RemoteBranchSupportTest(unittest.TestCase):
 
         self.assertIn(f"已创建集成分支: {release}", output)
         self.assertIn(release, self.local_branches())
+
+    def test_create_dev_branch_reprompts_until_description_is_valid(self) -> None:
+        run_flow(self.repo, bm.create_feature_branch, ["1", "reprompt", "重新输入", "n"])
+        git(self.repo, "checkout", "master")
+        self.tag_version("3.0.0")
+
+        _, output = run_flow(
+            self.repo,
+            bm.create_integration_branch,
+            ["1", "-login", "login_v2", "login", "all", "y", "n"],
+        )
+
+        self.assertEqual(output.count("描述只能包含字母、数字和连字符"), 2)
+        self.assertIn(f"已创建集成分支: dev_3.0.0_login_{TEST_DATE}", output)
+
+    def test_create_release_branch_reprompts_until_version_is_valid(self) -> None:
+        run_flow(self.repo, bm.create_feature_branch, ["1", "relver", "版本校验", "n"])
+        git(self.repo, "checkout", "master")
+        self.tag_version("3.0.0")
+
+        _, output = run_flow(
+            self.repo,
+            bm.create_integration_branch,
+            ["2", "3.1.0_login", "3.0.0", "3.1.0", "all", "y", "n"],
+        )
+
+        self.assertIn("版本号格式必须是 数字.数字.数字", output)
+        self.assertIn("版本 Tag [3.0.0] 已存在", output)
+        self.assertIn(f"已创建集成分支: release_3.1.0_{TEST_DATE}", output)
+        self.assertNotIn(f"release_3.1.0_login_{TEST_DATE}", self.local_branches())
 
     def test_create_release_no_dev_branches_skips_source_selection(self) -> None:
         run_flow(self.repo, bm.create_feature_branch, ["1", "nodev", "无dev", "n"])
@@ -331,14 +370,15 @@ class RemoteBranchSupportTest(unittest.TestCase):
 
     def test_create_integration_branch_can_merge_remote_only_feature(self) -> None:
         feature = f"feature_alpha_{TEST_DATE}"
-        integration = f"dev_1.0.0_{TEST_DATE}"
+        integration = f"dev_1.0.0_alpha_{TEST_DATE}"
         self.create_remote_feature(feature, "alpha commit")
         self.create_remote_integration(integration)
+        self.tag_version("1.0.0")
 
         _, output = run_flow(
             self.repo,
             bm.create_integration_branch,
-            ["1", "1.0.0", "1", "y", "n"],
+            ["1", "alpha", "1", "y", "n"],
         )
 
         self.assertIn("检测到同名远端集成分支", output)
@@ -347,7 +387,8 @@ class RemoteBranchSupportTest(unittest.TestCase):
 
     def test_create_integration_branch_prefers_remote_feature_over_stale_local(self) -> None:
         feature = f"feature_create_remote_{TEST_DATE}"
-        integration = f"dev_1.1.0_{TEST_DATE}"
+        integration = f"dev_1.1.0_sync_{TEST_DATE}"
+        self.tag_version("1.1.0")
 
         git(self.repo, "checkout", "master")
         git(self.repo, "checkout", "-b", feature)
@@ -366,7 +407,7 @@ class RemoteBranchSupportTest(unittest.TestCase):
         _, output = run_flow(
             self.repo,
             bm.create_integration_branch,
-            ["1", "1.1.0", "1", "y", "n"],
+            ["1", "sync", "1", "y", "n"],
         )
 
         self.assertEqual((self.repo / "create-sync.txt").read_text(encoding="utf-8"), "v2\n")
@@ -656,7 +697,8 @@ class RemoteBranchSupportTest(unittest.TestCase):
     def test_add_branches_consolidates_tracking_and_description(self) -> None:
         feature_a = f"feature_cons_first_{TEST_DATE}"
         feature_b = f"feature_cons_second_{TEST_DATE}"
-        integration = f"dev_5.0.0_{TEST_DATE}"
+        integration = f"dev_5.0.0_cons_{TEST_DATE}"
+        self.tag_version("5.0.0")
 
         run_flow(self.repo, bm.create_feature_branch, ["1", "cons_first", "test1", "n"])
         git(self.repo, "checkout", "master")
@@ -665,7 +707,7 @@ class RemoteBranchSupportTest(unittest.TestCase):
         run_flow(
             self.repo,
             bm.create_integration_branch,
-            ["1", "5.0.0", "all", "y", "n"],
+            ["1", "cons", "all", "y", "n"],
         )
 
         tracking_before = self.tracking_subjects(integration)

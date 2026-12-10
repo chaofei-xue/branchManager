@@ -152,10 +152,20 @@ DREO_RESULT=FAILED
 
 ### 4.2 集成分支
 
-集成分支命名规则：
+集成分支命名规则（创建时）：
 
-- `dev_<name>_<YYYYMMDD>`
-- `release_<name>_<YYYYMMDD>`
+- `dev_<最新版本Tag>_<描述>_<YYYYMMDD>`，如 `dev_3.0.0_login_20261209`
+  - 用户只输入描述，只允许字母、数字、连字符，不能以连字符开头或结尾（`constants.DEV_DESC_RE`）
+  - 版本号以远端为准：`git ls-remote --tags --refs <远端>` 读取远端 Tag，不看本地 Tag（本地可能有未推送或远端已删除的 Tag）
+  - 只认 `数字.数字.数字`（仅 ASCII 数字，各段不带前导零），按数字比较取最大（3.10.0 > 3.9.0），忽略 `v1.0.0`、`03.0.0` 等其他格式
+  - 正则用 `\A...\Z` 而不是 `^...$`：参数模式不 strip，`$` 会放过末尾换行
+  - 远端没有版本 Tag、未配置远端、读取远端 Tag 失败时都报错中止，不退回本地 Tag
+- `release_<版本>_<YYYYMMDD>`，如 `release_3.0.0_20261209`
+  - 用户只输入版本号，必须是 `数字.数字.数字`（`constants.VERSION_NUMBER_RE`），不允许带描述
+  - 远端或本地已有同名版本 Tag 时拒绝（合入 master 时会以版本号打 Tag，已存在会导致发布失败）
+  - 同样必须能读取远端 Tag，未配置远端或读取失败时报错中止
+
+旧格式分支（如 `dev_3.6.0_20260319`）仍按 `^(dev|release)_[^/]+_\d{8}$` 识别，更新 / 添加 / 合入 master / 报告不受影响。
 
 支持：
 
@@ -419,7 +429,8 @@ git config --local rerere.enabled true
 `dreo_branch_operate.py` 当前支持的菜单映射：
 
 - `1 <feature|bugfix> <name> [master|current] --desc "<描述>"`
-- `2 1 <dev|release> <version> <branch...>` 或 `2 1 release <version> --from-dev <dev分支名>`
+- `2 1 dev <描述> <branch...>`、`2 1 release <version> <branch...>` 或 `2 1 release <version> --from-dev <dev分支名>`
+  - 参数模式只提供一次输入，描述 / 版本号不合法时直接失败（`make_single_text_input`）
 - `2 2 <integration_branch>`
 - `2 3 <integration_branch> <branch...>`
 - `3 <remote_branch>`

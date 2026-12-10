@@ -16,6 +16,57 @@ def _skip_push_if_failed(int_branch, result):
     return False
 
 
+def _read_dev_branch_name():
+    """dev 分支只输入描述，版本号取远端最新的版本 Tag：dev_<最新版本>_<描述>_<日期>。"""
+    remote_tags = git_ops.get_remote_version_tags()
+    if remote_tags is None:
+        return None
+    version = git_ops.latest_version(remote_tags)
+    if not version:
+        ui.note("远端未找到「数字.数字.数字」格式的版本 Tag，无法确定 dev 分支版本号。", 'error')
+        ui.note("请先发布一个版本并打 Tag（如 3.0.0）后再创建 dev 分支。", 'tip')
+        return None
+    date_suffix = constants.today_str()
+    while True:
+        desc = ui.read_text_input(
+            f"分支描述（将创建: dev_{version}_<描述>_{date_suffix}，直接回车返回）",
+            prefix='> ',
+        )
+        if not desc:
+            return None
+        if not constants.DEV_DESC_RE.match(desc):
+            ui.note("描述只能包含字母、数字和连字符，且不能以连字符开头或结尾，请重新输入。", 'warn')
+            continue
+        return f"dev_{version}_{desc}_{date_suffix}"
+
+
+def _read_release_branch_name():
+    """release 分支只输入版本号（数字.数字.数字），不带描述：release_<版本>_<日期>。"""
+    remote_tags = git_ops.get_remote_version_tags()
+    if remote_tags is None:
+        return None
+    remote_tags = set(remote_tags)
+    date_suffix = constants.today_str()
+    while True:
+        version = ui.read_text_input(
+            f"版本号，格式 数字.数字.数字（将创建: release_<版本>_{date_suffix}，直接回车返回）",
+            prefix='> ',
+        )
+        if not version:
+            return None
+        if not constants.VERSION_NUMBER_RE.match(version):
+            ui.note("版本号格式必须是 数字.数字.数字（如 3.0.0），不能带描述，请重新输入。", 'warn')
+            continue
+        # 合入 master 时会以版本号打 Tag，远端或本地已有同名 Tag 都会导致发布失败
+        if version in remote_tags:
+            ui.note(f"版本 Tag [{version}] 已存在（远端），该版本已发布过，请输入新的版本号。", 'warn')
+            continue
+        if git_ops.has_tag(version):
+            ui.note(f"版本 Tag [{version}] 已存在（本地），请确认后删除本地 Tag 或输入新的版本号。", 'warn')
+            continue
+        return f"release_{version}_{date_suffix}"
+
+
 def create_integration_branch():
     ui.header("2.1  创建集成分支", icon=ui.UI['create_integration'])
     git_ops.refresh_remote_refs()
@@ -62,21 +113,14 @@ def create_integration_branch():
                 ui.note("包含非法字符或不符合 Git 规范，请重新输入。", 'warn')
                 continue
             break
+    elif env_mode == 'dev':
+        int_branch = _read_dev_branch_name()
+        if not int_branch:
+            return False
     else:
-        env_prefix = env_mode
-        date_suffix = constants.today_str()
-        while True:
-            version = ui.read_text_input(
-                f"版本号或名称（将创建: {env_prefix}_<版本>_{date_suffix}，直接回车返回）",
-                prefix='> ',
-            )
-            if not version:
-                return False
-            int_branch = f"{env_prefix}_{version}_{date_suffix}"
-            if not git_ops.is_valid_branch_name(int_branch):
-                ui.note("包含非法字符或不符合 Git 规范，请重新输入。", 'warn')
-                continue
-            break
+        int_branch = _read_release_branch_name()
+        if not int_branch:
+            return False
 
     # release 分支新增：选择集成来源方式
     if env_mode == 'release':

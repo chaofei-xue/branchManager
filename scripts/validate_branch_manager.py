@@ -21,8 +21,8 @@ TEST_DATE = "20260310"
 
 FEATURE_1 = f"feature_test1_{TEST_DATE}"
 FEATURE_2 = f"feature_test2_{TEST_DATE}"
-DEV_350 = f"dev_3.5.0_{TEST_DATE}"
-DEV_351 = f"dev_3.5.1_{TEST_DATE}"
+DEV_350 = f"dev_3.5.0_first_{TEST_DATE}"
+DEV_351 = f"dev_3.5.1_replay_{TEST_DATE}"
 BASELINE_FILE = "BASELINE.md"
 BASELINE_TEXT = "来自 master 的新增基线内容\n"
 MASTER_README_CONFLICT_TEXT = "master 分支修改 README\n"
@@ -175,7 +175,9 @@ def create_feature_branches() -> None:
 
 
 def create_initial_integration() -> None:
-    _, output = run_flow(bm.create_integration_branch, ["1", "3.5.0", "all", "y"])
+    # dev 分支版本号取最新的版本 Tag（本脚本中读取本地 Tag，见 run_validation）
+    git("tag", "3.5.0", "master")
+    _, output = run_flow(bm.create_integration_branch, ["1", "first", "all", "y"])
     assert_true(DEV_350 in output, "未成功创建初始集成分支")
     assert_true(DEV_350 in local_branches(), f"缺少分支 {DEV_350}")
     assert_true(
@@ -256,7 +258,8 @@ def update_and_resolve_conflict() -> None:
 
 
 def rerere_replay() -> None:
-    _, output = run_flow(bm.create_integration_branch, ["1", "3.5.1", "all", "y"])
+    git("tag", "3.5.1", "master")
+    _, output = run_flow(bm.create_integration_branch, ["1", "replay", "all", "y"])
     assert_true(
         "rerere 自动重用了历史解决方案" in output,
         "未输出 rerere 自动复用提示",
@@ -322,6 +325,12 @@ def run_validation(verbose: bool = True) -> Path:
     global FIRST_SYNC_SUCCESS_BRANCH, FIRST_SYNC_FAILED_BRANCH
     original_today_str = bm.today_str
     bm.owner_module("today_str").today_str = lambda: TEST_DATE
+    # 验证仓库是纯本地仓库（无远端），创建 dev 时的「远端版本 Tag」改为读取本地 Tag；
+    # 远端 Tag 规则由单元测试覆盖
+    original_remote_tags = bm.get_remote_version_tags
+    bm.owner_module("get_remote_version_tags").get_remote_version_tags = (
+        lambda: git("tag", "--list").split()
+    )
     FIRST_SYNC_SUCCESS_BRANCH = None
     FIRST_SYNC_FAILED_BRANCH = None
     try:
@@ -357,6 +366,7 @@ def run_validation(verbose: bool = True) -> Path:
         return TEST_REPO
     finally:
         bm.owner_module("today_str").today_str = original_today_str
+        bm.owner_module("get_remote_version_tags").get_remote_version_tags = original_remote_tags
 
 
 def main() -> int:
