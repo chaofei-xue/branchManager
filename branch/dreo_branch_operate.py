@@ -176,6 +176,8 @@ def make_confirm(enable_delete_related: bool, enable_force_delete: bool = False)
             return enable_delete_related
         if "强制删除" in prompt:
             return enable_force_delete
+        if "远端信息刷新失败" in prompt:
+            return False
         return True
 
     return _confirm

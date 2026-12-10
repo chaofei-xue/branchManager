@@ -419,6 +419,77 @@ class BranchOperateTest(unittest.TestCase):
         self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"), msg=result.stdout)
         self.assertIn("远端删除失败", result.stdout)
         self.assertTrue(self.remote_has_branch(branch))
+        self.assertEqual(git(self.repo, "branch", "--list", branch).strip(" *"), branch)
+
+    def push_from_other_clone(self, branch: str) -> None:
+        """模拟其他人往远端分支推送新提交，本仓库的远端引用随之过期。"""
+        other = self.root / "other"
+        git(self.root, "clone", str(self.remote), str(other))
+        git(other, "config", "user.name", "Other")
+        git(other, "config", "user.email", "other@example.com")
+        git(other, "checkout", branch)
+        (other / "other.txt").write_text("other\n", encoding="utf-8")
+        git(other, "add", "other.txt")
+        git(other, "commit", "-m", "other work")
+        git(other, "push", "origin", branch)
+
+    def test_operate_delete_refreshes_remote_before_merge_check(self) -> None:
+        branch = self.make_pushed_feature("stale", merge_into_master=True)
+        self.push_from_other_clone(branch)
+
+        result = self.run_delete(branch)
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"), msg=result.stdout)
+        # 刷新后合入检查就能发现远端新提交，不会走到删除；本地分支也必须还在
+        self.assertIn("有未合入", result.stdout)
+        self.assertEqual(git(self.repo, "branch", "--list", branch).strip(" *"), branch)
+        self.assertTrue(self.remote_has_branch(branch))
+
+    def test_operate_delete_fails_when_remote_refresh_fails(self) -> None:
+        branch = self.make_pushed_feature("offline", merge_into_master=True)
+        git(self.repo, "remote", "set-url", "origin", str(self.root / "missing.git"))
+
+        result = self.run_delete(branch)
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"), msg=result.stdout)
+        self.assertIn("拉取远端分支引用失败", result.stdout)
+        self.assertNotIn("远端删除失败", result.stdout)
+        self.assertNotIn("本地已删除", result.stdout)
+        self.assertEqual(git(self.repo, "branch", "--list", branch).strip(" *"), branch)
+
+    def test_operate_delete_treats_remote_deleted_by_others_as_deleted(self) -> None:
+        branch = self.make_pushed_feature("gone", merge_into_master=True)
+        other = self.root / "other"
+        git(self.root, "clone", str(self.remote), str(other))
+        git(other, "push", "origin", "--delete", branch)
+
+        result = self.run_delete(branch)
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=SUCCESS"), msg=result.stdout)
+        self.assertEqual(git(self.repo, "branch", "--list", branch), "")
+
+    def test_delete_named_branches_keeps_remote_with_new_commits_via_lease(self) -> None:
+        branch = self.make_pushed_feature("lease", merge_into_master=True)
+        self.push_from_other_clone(branch)
+        script = (
+            "import sys; sys.path.insert(0, sys.argv[1]);"
+            "from dreo_bm.flows import branch_ops;"
+            "r = branch_ops.delete_named_branches([sys.argv[2]], include_remote=True);"
+            "print('FAILED=' + ','.join(r['failed']))"
+        )
+
+        # 直接调用、不刷新远端引用：合入检查按过期的 origin/<分支> 判定为已合入，由 lease 拦住远端删除
+        result = subprocess.run(
+            [sys.executable, "-c", script, str(CODE_ROOT), branch],
+            cwd=self.repo,
+            text=True,
+            capture_output=True,
+        )
+
+        self.assertIn(f"FAILED={branch}", result.stdout, msg=result.stdout + result.stderr)
+        self.assertTrue(self.remote_has_branch(branch))
+        # 先删远端：远端被拒时本地分支保留
+        self.assertEqual(git(self.repo, "branch", "--list", branch).strip(" *"), branch)
 
     def test_operate_reuses_rerere_resolution_when_enabled_implicitly(self) -> None:
         (self.repo / ".git" / "rr-cache").mkdir()
