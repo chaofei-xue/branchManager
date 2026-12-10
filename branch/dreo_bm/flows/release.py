@@ -180,7 +180,9 @@ def merge_to_master():
             print(f"\n  {ui.icon_slot(ui.UI['delete'], '36')} 检测到 [{release_branch}] 关联以下开发分支：")
             ui.print_list([git_ops.format_branch_with_location(branch) for branch in related_features])
             if ui.confirm("是否立即删除这些关联开发分支？（本地 + 远端）"):
-                branch_ops.delete_named_branches(related_features, include_remote=True)
+                deleted = branch_ops.delete_named_branches(related_features, include_remote=True)
+                if deleted['failed']:
+                    ui.note(f"部分关联开发分支未删除: {', '.join(deleted['failed'])}", 'warn')
             else:
                 ui.note("已保留关联开发分支，不做删除。", 'tip')
         else:

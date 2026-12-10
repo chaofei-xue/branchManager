@@ -278,6 +278,41 @@ class BranchOperateTest(unittest.TestCase):
         git(self.repo, "fetch", "origin")
         self.assertEqual(git(self.repo, "rev-parse", f"origin/{integration}"), remote_before)
 
+    def make_unmerged_local_branch(self) -> str:
+        branch = "feature_unpushed_20260319"
+        git(self.repo, "checkout", "-b", branch)
+        (self.repo / "work.txt").write_text("unpushed\n", encoding="utf-8")
+        git(self.repo, "add", "work.txt")
+        git(self.repo, "commit", "-m", "unpushed work")
+        git(self.repo, "checkout", "master")
+        return branch
+
+    def test_operate_delete_keeps_unmerged_branch_without_force(self) -> None:
+        branch = self.make_unmerged_local_branch()
+
+        result = subprocess.run(
+            [sys.executable, str(OPERATE), "7", "1", branch],
+            cwd=self.repo,
+            text=True,
+            capture_output=True,
+        )
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"), msg=result.stdout)
+        self.assertEqual(git(self.repo, "branch", "--list", branch).strip(" *"), branch)
+
+    def test_operate_delete_force_removes_unmerged_branch(self) -> None:
+        branch = self.make_unmerged_local_branch()
+
+        result = subprocess.run(
+            [sys.executable, str(OPERATE), "7", "1", branch, "--force"],
+            cwd=self.repo,
+            text=True,
+            capture_output=True,
+        )
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=SUCCESS"), msg=result.stdout)
+        self.assertEqual(git(self.repo, "branch", "--list", branch), "")
+
     def test_operate_update_succeeds_when_tracked_branches_were_deleted(self) -> None:
         feature = "feature_deleted_20260319"
         integration = "dev_3.6.0_20260319"
