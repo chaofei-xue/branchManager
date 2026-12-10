@@ -1,6 +1,9 @@
 #!/bin/bash
 
 # 分支集成管理脚本 开始
+# 准备步骤（reset / clean / checkout）任一失败都立即停止，避免在错误的分支上执行
+set -e
+: "${branch:?未设置 branch 参数}"
 git reset --hard
 git clean -df
 git checkout -B "${branch#origin/}" "origin/${branch#origin/}"
