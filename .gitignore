@@ -1,3 +1,6 @@
 test/
 branch_merge_report.html
 branch_merge_report.md
+__pycache__/
+*.pyc
+.tmp_branch_manager_validation/
