@@ -95,6 +95,14 @@ branch
 用于提测、联调或准备发布。
 
 - 支持 `dev` / `release`
+- `dev` 分支只输入描述，版本号自动取**远端**版本号最大的 Tag：
+  - 分支名为 `dev_<最新版本>_<描述>_<日期>`，如远端最新 Tag 为 `3.0.0`、描述输入 `login`，得到 `dev_3.0.0_login_20261209`
+  - 描述只能包含字母、数字和连字符，不能以连字符开头或结尾
+  - 只认 `数字.数字.数字` 格式的 Tag（不带前导零），按数字比较（`3.10.0` > `3.9.0`）；本地未推送的 Tag 不参与
+- `release` 分支只输入版本号，不能带描述：
+  - 分支名为 `release_<版本>_<日期>`，如 `release_3.0.0_20261209`
+  - 版本号必须是 `数字.数字.数字`（不带前导零）；远端或本地已有同名 Tag 时拒绝（该版本已发布过）
+- 未配置远端、读取远端 Tag 失败、远端没有版本 Tag（仅 dev）时都会报错，不创建分支
 - 会先同步最新 `master`
 - 可直接把多个开发分支集成进去
 - 创建 `release` 分支时，如果存在 `dev` 集成分支，会让用户选择：
@@ -149,10 +157,10 @@ dreo_branch_operate 1 feature test1 master
 dreo_branch_operate 1 feature login master --desc 登录开发
 ```
 
-创建 dev 集成分支：
+创建 dev 集成分支（只传描述，版本号自动取远端最新版本 Tag，如得到 `dev_3.6.0_login_20260415`）：
 
 ```bash
-dreo_branch_operate 2 1 dev 3.6.0 feature_a_20260415 feature_b_20260415
+dreo_branch_operate 2 1 dev login feature_a_20260415 feature_b_20260415
 ```
 
 从已有 dev 分支继承创建 release 分支：

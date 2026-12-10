@@ -192,6 +192,42 @@ def refresh_remote_refs():
     return True
 
 
+def get_remote_version_tags():
+    """直接读取远端的「数字.数字.数字」Tag，不看本地 Tag（本地可能有未推送或远端已删除的 Tag）。
+
+    没有远端或查询失败时报错并返回 None，调用方应中止，不能退回本地 Tag。
+    """
+    if not has_default_remote():
+        ui.note("未配置远端仓库，无法确定远端最新版本 Tag。", 'error')
+        return None
+    remote = get_default_remote()
+    with ui.LoadingIndicator("正在读取远端 Tag"):
+        ok, out, err = run_git('ls-remote', '--tags', '--refs', remote)
+    if not ok:
+        ui.note(f"读取远端 Tag 失败: {err or '未知错误'}", 'error')
+        return None
+    tags = []
+    for line in out.splitlines():
+        _, _, ref = line.partition('\t')
+        ref = ref.strip()
+        if not ref.startswith('refs/tags/'):
+            continue
+        name = ref[len('refs/tags/'):]
+        if constants.VERSION_NUMBER_RE.match(name):
+            tags.append(name)
+    return tags
+
+
+def latest_version(versions):
+    """按数字比较取最大版本号（3.10.0 > 3.9.0）；列表为空时返回空字符串。"""
+    return max(versions, key=lambda v: tuple(int(part) for part in v.split('.')), default='')
+
+
+def has_tag(tag):
+    ok, _, _ = run_git('rev-parse', '-q', '--verify', f'refs/tags/{tag}')
+    return ok
+
+
 def has_local_branch(branch):
     return branch in set(get_local_branches())
 

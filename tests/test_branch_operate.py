@@ -50,6 +50,9 @@ class BranchOperateTest(unittest.TestCase):
         git(self.repo, "add", "README.md")
         git(self.repo, "commit", "-m", "init")
         git(self.repo, "push", "-u", "origin", "master")
+        # dev 集成分支版本号取远端最新的版本 Tag
+        git(self.repo, "tag", "9.9.9")
+        git(self.repo, "push", "origin", "9.9.9")
 
     def tearDown(self) -> None:
         self.tempdir.cleanup()
@@ -214,7 +217,7 @@ class BranchOperateTest(unittest.TestCase):
         feature_a, feature_b = self.make_conflicting_features("image.bin", b"\x00A\n", b"\x00B\n")
 
         result = subprocess.run(
-            [sys.executable, str(OPERATE), "2", "1", "dev", "9.9.9", feature_a, feature_b],
+            [sys.executable, str(OPERATE), "2", "1", "dev", "demo", feature_a, feature_b],
             cwd=self.repo,
             text=True,
             capture_output=True,
@@ -225,7 +228,7 @@ class BranchOperateTest(unittest.TestCase):
         self.assertNotIn("rerere 自动重用了历史解决方案", output)
         self.assertIn(f"合并 [{feature_b}] 发生冲突", output)
         self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"))
-        integration = f"dev_9.9.9_{date.today().strftime('%Y%m%d')}"
+        integration = f"dev_9.9.9_demo_{date.today().strftime('%Y%m%d')}"
         merged_log = git(self.repo, "log", "--format=%s", integration)
         self.assertNotIn(f"origin/{feature_b}", merged_log)
 
@@ -234,10 +237,10 @@ class BranchOperateTest(unittest.TestCase):
 
     def test_operate_create_integration_does_not_push_when_a_branch_fails(self) -> None:
         feature_a, feature_b = self.make_conflicting_features("conflict.txt", b"A\n", b"B\n", base=b"base\n")
-        integration = f"dev_9.9.9_{date.today().strftime('%Y%m%d')}"
+        integration = f"dev_9.9.9_demo_{date.today().strftime('%Y%m%d')}"
 
         result = subprocess.run(
-            [sys.executable, str(OPERATE), "2", "1", "dev", "9.9.9", feature_a, feature_b, "--push"],
+            [sys.executable, str(OPERATE), "2", "1", "dev", "demo", feature_a, feature_b, "--push"],
             cwd=self.repo,
             text=True,
             capture_output=True,
@@ -249,9 +252,9 @@ class BranchOperateTest(unittest.TestCase):
 
     def test_operate_add_branches_does_not_push_when_a_branch_fails(self) -> None:
         feature_a, feature_b = self.make_conflicting_features("conflict.txt", b"A\n", b"B\n", base=b"base\n")
-        integration = f"dev_9.9.9_{date.today().strftime('%Y%m%d')}"
+        integration = f"dev_9.9.9_demo_{date.today().strftime('%Y%m%d')}"
         created = subprocess.run(
-            [sys.executable, str(OPERATE), "2", "1", "dev", "9.9.9", feature_a, "--push"],
+            [sys.executable, str(OPERATE), "2", "1", "dev", "demo", feature_a, "--push"],
             cwd=self.repo,
             text=True,
             capture_output=True,
@@ -325,9 +328,9 @@ class BranchOperateTest(unittest.TestCase):
             self.assertTrue(created.stdout.strip().endswith("DREO_RESULT=SUCCESS"), msg=created.stdout)
             features.append(f"feature_{name}_{date.today().strftime('%Y%m%d')}")
             git(self.repo, "checkout", "master")
-        integration = f"dev_9.9.9_{date.today().strftime('%Y%m%d')}"
+        integration = f"dev_9.9.9_demo_{date.today().strftime('%Y%m%d')}"
         first = subprocess.run(
-            [sys.executable, str(OPERATE), "2", "1", "dev", "9.9.9", features[0], "--push"],
+            [sys.executable, str(OPERATE), "2", "1", "dev", "demo", features[0], "--push"],
             cwd=self.repo,
             text=True,
             capture_output=True,
@@ -337,7 +340,7 @@ class BranchOperateTest(unittest.TestCase):
         git(self.repo, "branch", "-D", integration)
 
         result = subprocess.run(
-            [sys.executable, str(OPERATE), "2", "1", "dev", "9.9.9", features[1]],
+            [sys.executable, str(OPERATE), "2", "1", "dev", "demo", features[1]],
             cwd=self.repo,
             text=True,
             capture_output=True,
@@ -491,6 +494,148 @@ class BranchOperateTest(unittest.TestCase):
         # 先删远端：远端被拒时本地分支保留
         self.assertEqual(git(self.repo, "branch", "--list", branch).strip(" *"), branch)
 
+    def run_create_integration(self, *params: str) -> subprocess.CompletedProcess:
+        feature = "feature_naming_20260319"
+        if not git(self.repo, "branch", "--list", feature):
+            self.make_pushed_feature("naming", merge_into_master=False)
+        return subprocess.run(
+            [sys.executable, str(OPERATE), "2", "1", *params, feature],
+            cwd=self.repo,
+            text=True,
+            capture_output=True,
+        )
+
+    def test_operate_create_dev_uses_highest_version_tag(self) -> None:
+        # 按数字比较取最大（9.10.0 > 9.9.9），忽略非「数字.数字.数字」格式的 Tag
+        # 带前导零的 Tag（099.0.0）也不算版本号
+        for tag in ("9.10.0", "v99.0.0", "99.0.0-rc1", "099.0.0"):
+            git(self.repo, "tag", tag)
+            git(self.repo, "push", "origin", tag)
+
+        result = self.run_create_integration("dev", "login")
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=SUCCESS"), msg=result.stdout)
+        self.assertEqual(
+            git(self.repo, "branch", "--list", "dev_*", "--format=%(refname:short)"),
+            f"dev_9.10.0_login_{date.today().strftime('%Y%m%d')}",
+        )
+
+    def test_operate_create_dev_fails_without_version_tag(self) -> None:
+        git(self.repo, "push", "origin", "--delete", "9.9.9")
+        git(self.repo, "tag", "v1.0.0")
+        git(self.repo, "push", "origin", "v1.0.0")
+
+        result = self.run_create_integration("dev", "login")
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"), msg=result.stdout)
+        # 本地仍有 9.9.9，但远端已删除，不能使用
+        self.assertIn("远端未找到「数字.数字.数字」格式的版本 Tag", result.stdout)
+        self.assertEqual(git(self.repo, "branch", "--list", "dev_*"), "")
+
+    def test_operate_create_dev_rejects_invalid_description(self) -> None:
+        # 以连字符开头的描述在参数模式会被 argparse 当作选项拒绝，交互模式用例覆盖
+        for desc in ("9.9.9", "login_v2", "login-", "登录", "login\n"):
+            with self.subTest(desc=desc):
+                result = self.run_create_integration("dev", desc)
+
+                self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"), msg=result.stdout)
+                self.assertIn("描述只能包含字母、数字和连字符", result.stdout)
+                self.assertEqual(git(self.repo, "branch", "--list", "dev_*"), "")
+                git(self.repo, "checkout", "master")
+
+    def test_operate_create_release_accepts_only_version_number(self) -> None:
+        for version in ("3.0.0_login", "v3.0.0", "3.0", "3.0.0.1", "login", "3.0.0\n", "03.0.0", "٣.٠.٠"):
+            with self.subTest(version=version):
+                result = self.run_create_integration("release", version)
+
+                self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"), msg=result.stdout)
+                self.assertIn("版本号格式必须是 数字.数字.数字", result.stdout)
+                self.assertEqual(git(self.repo, "branch", "--list", "release_*"), "")
+                git(self.repo, "checkout", "master")
+
+        result = self.run_create_integration("release", "3.0.0")
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=SUCCESS"), msg=result.stdout)
+        self.assertEqual(
+            git(self.repo, "branch", "--list", "release_*", "--format=%(refname:short)"),
+            f"release_3.0.0_{date.today().strftime('%Y%m%d')}",
+        )
+
+    def test_operate_create_dev_ignores_local_only_version_tag(self) -> None:
+        # 本地打了更大的版本 Tag 但未推送（如 5 不带 --push），不能被当作最新版本
+        git(self.repo, "tag", "10.0.0")
+
+        result = self.run_create_integration("dev", "login")
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=SUCCESS"), msg=result.stdout)
+        self.assertEqual(
+            git(self.repo, "branch", "--list", "dev_*", "--format=%(refname:short)"),
+            f"dev_9.9.9_login_{date.today().strftime('%Y%m%d')}",
+        )
+
+    def test_operate_create_integration_fails_when_remote_tags_unreadable(self) -> None:
+        feature = self.make_pushed_feature("naming", merge_into_master=False)
+        git(self.repo, "remote", "set-url", "origin", str(self.root / "missing.git"))
+
+        for params in (("dev", "login"), ("release", "3.0.0")):
+            with self.subTest(params=params):
+                result = subprocess.run(
+                    [sys.executable, str(OPERATE), "2", "1", *params, feature],
+                    cwd=self.repo,
+                    text=True,
+                    capture_output=True,
+                )
+
+                self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"), msg=result.stdout)
+                self.assertIn("读取远端 Tag 失败", result.stdout)
+                self.assertEqual(git(self.repo, "branch", "--list", "dev_*", "release_*"), "")
+
+    def test_operate_create_integration_fails_without_remote(self) -> None:
+        feature = self.make_pushed_feature("naming", merge_into_master=False)
+        git(self.repo, "remote", "remove", "origin")
+
+        for params in (("dev", "login"), ("release", "3.0.0")):
+            with self.subTest(params=params):
+                result = subprocess.run(
+                    [sys.executable, str(OPERATE), "2", "1", *params, feature],
+                    cwd=self.repo,
+                    text=True,
+                    capture_output=True,
+                )
+
+                self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"), msg=result.stdout)
+                self.assertIn("未配置远端仓库", result.stdout)
+                self.assertEqual(git(self.repo, "branch", "--list", "dev_*", "release_*"), "")
+
+    def test_operate_create_release_rejects_version_tagged_only_on_remote(self) -> None:
+        # 别人已发布 3.0.0 并推送 Tag，本地尚未拉取，也必须拒绝
+        other = self.root / "other"
+        git(self.root, "clone", str(self.remote), str(other))
+        git(other, "tag", "3.0.0")
+        git(other, "push", "origin", "3.0.0")
+        self.assertFalse(git(self.repo, "tag", "--list", "3.0.0"))
+
+        result = self.run_create_integration("release", "3.0.0")
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"), msg=result.stdout)
+        self.assertIn("版本 Tag [3.0.0] 已存在（远端）", result.stdout)
+        self.assertEqual(git(self.repo, "branch", "--list", "release_*"), "")
+
+    def test_operate_create_release_rejects_released_version(self) -> None:
+        result = self.run_create_integration("release", "9.9.9")
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"), msg=result.stdout)
+        self.assertIn("版本 Tag [9.9.9] 已存在（远端）", result.stdout)
+        self.assertEqual(git(self.repo, "branch", "--list", "release_*"), "")
+
+        # 只在本地打了 Tag（未推送）也拒绝，否则合入 master 打 Tag 时会失败
+        git(self.repo, "tag", "10.0.0")
+        result = self.run_create_integration("release", "10.0.0")
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"), msg=result.stdout)
+        self.assertIn("版本 Tag [10.0.0] 已存在（本地）", result.stdout)
+        self.assertEqual(git(self.repo, "branch", "--list", "release_*"), "")
+
     def test_operate_reuses_rerere_resolution_when_enabled_implicitly(self) -> None:
         (self.repo / ".git" / "rr-cache").mkdir()
         feature_a, feature_b = self.make_conflicting_features("conflict.txt", b"A\n", b"B\n", base=b"base\n")
@@ -504,7 +649,7 @@ class BranchOperateTest(unittest.TestCase):
         self.assertEqual(git(self.repo, "config", "--get", "rerere.enabled", check=False), "")
 
         result = subprocess.run(
-            [sys.executable, str(OPERATE), "2", "1", "dev", "9.9.9", feature_a, feature_b],
+            [sys.executable, str(OPERATE), "2", "1", "dev", "demo", feature_a, feature_b],
             cwd=self.repo,
             text=True,
             capture_output=True,
@@ -520,7 +665,7 @@ class BranchOperateTest(unittest.TestCase):
         feature_a, feature_b = self.make_conflicting_features("conflict.txt", b"A\n", b"B\n", base=b"base\n")
 
         result = subprocess.run(
-            [sys.executable, str(OPERATE), "2", "1", "dev", "9.9.9", feature_a, feature_b],
+            [sys.executable, str(OPERATE), "2", "1", "dev", "demo", feature_a, feature_b],
             cwd=self.repo,
             text=True,
             capture_output=True,

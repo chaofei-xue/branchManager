@@ -48,9 +48,12 @@ def parse_args() -> argparse.Namespace:
             "  1 <feature|bugfix> <名称> [master|current] --desc \"<描述>\"\n"
             "      创建开发分支，基线默认 master。\n"
             "      --desc 必填，会在分支创建后写入 [DREO-DESC] 描述提交。\n\n"
-            "  2 1 <dev|release> <版本> <开发分支1> [开发分支2 ...]\n"
-            "      创建集成分支，并把指定开发分支集成进去。\n"
-            "      release 可用 --from-dev <dev分支名> 替代手动指定开发分支。\n"
+            "  2 1 dev <描述> <开发分支1> [开发分支2 ...]\n"
+            "      创建 dev 集成分支：dev_<最新版本Tag>_<描述>_<日期>。\n"
+            "      描述只能包含字母、数字和连字符；版本号自动取远端版本号最大的 数字.数字.数字 Tag。\n"
+            "  2 1 release <版本> <开发分支1> [开发分支2 ...]\n"
+            "      创建 release 集成分支：release_<版本>_<日期>，版本号格式为 数字.数字.数字，不能带描述。\n"
+            "      可用 --from-dev <dev分支名> 替代手动指定开发分支。\n"
             "  2 1 custom <完整分支名> <开发分支1> [开发分支2 ...]\n"
             "      创建自定义名集成分支（不加前缀与日期）。\n\n"
             "  2 2 <集成分支名>\n"
@@ -76,6 +79,7 @@ def parse_args() -> argparse.Namespace:
             "  dreo_branch_operate 2 2 dev_3.6.0_20260319\n"
             "  dreo_branch_operate 1 feature test1 master\n"
             "  dreo_branch_operate 1 feature login master --desc 登录开发\n"
+            "  dreo_branch_operate 2 1 dev login feature_login_20260319\n"
             "  dreo_branch_operate 2 1 release 3.6.0 --from-dev dev_3.6.0_20260415\n"
             "  dreo_branch_operate 2 1 custom hotfix/demo feature_a_20260319\n"
             "  dreo_branch_operate 2 3 dev_3.6.0_20260319 feature_test1_20260319 feature_test2_20260319\n"
@@ -240,6 +244,19 @@ def make_noninteractive_conflict_handler():
     return _handle_conflict
 
 
+def make_single_text_input(value: str):
+    """参数模式只能提供一次输入；流程因输入不合法要求重新输入时直接失败，避免死循环。"""
+    calls = []
+
+    def _read_text_input(prompt: str, prefix: str = '> ') -> str:
+        if calls:
+            fail(f"参数不合法: {value}")
+        calls.append(prompt)
+        return value
+
+    return _read_text_input
+
+
 @contextlib.contextmanager
 def patched_manager(**patches):
     stack = contextlib.ExitStack()
@@ -317,9 +334,9 @@ def run_create_integration(args: argparse.Namespace) -> bool:
             result = bm.create_integration_branch()
         return result is not False
 
-    version = args.params[1] if len(args.params) >= 2 else ""
-    if not version:
-        fail("创建集成分支需要版本号参数。")
+    name_part = args.params[1] if len(args.params) >= 2 else ""
+    if not name_part:
+        fail("创建 dev 集成分支需要描述参数。" if env_mode == 'dev' else "创建 release 集成分支需要版本号参数。")
 
     if env_mode == 'release' and from_dev:
         inherited = bm.get_merged_feature_branches(from_dev)
@@ -329,7 +346,7 @@ def run_create_integration(args: argparse.Namespace) -> bool:
         with patched_manager(
             select_one=make_select_one(select_targets),
             select_many=make_select_many(inherited),
-            read_text_input=lambda prompt, prefix='> ': version,
+            read_text_input=make_single_text_input(name_part),
             confirm=make_confirm(enable_delete_related=False),
             offer_push_branch=make_offer_push(args.push),
             handle_conflict=make_noninteractive_conflict_handler(),
@@ -338,14 +355,14 @@ def run_create_integration(args: argparse.Namespace) -> bool:
     else:
         branches = args.params[2:]
         if not branches:
-            fail("创建集成分支需要参数：<dev|release> <版本> <开发分支1> [开发分支2 ...]")
+            fail("创建集成分支需要参数：dev <描述> | release <版本>，后接 <开发分支1> [开发分支2 ...]")
         select_targets = [env_mode]
         if env_mode == 'release':
             select_targets.append("手动选择开发分支")
         with patched_manager(
             select_one=make_select_one(select_targets),
             select_many=make_select_many(branches),
-            read_text_input=lambda prompt, prefix='> ': version,
+            read_text_input=make_single_text_input(name_part),
             confirm=make_confirm(enable_delete_related=False),
             offer_push_branch=make_offer_push(args.push),
             handle_conflict=make_noninteractive_conflict_handler(),
