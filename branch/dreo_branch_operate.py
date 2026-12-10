@@ -198,14 +198,15 @@ def make_offer_push(enable_push: bool):
         if not enable_push:
             bm.note(f"参数模式未启用 --push，已跳过远端推送: {branch}", 'tip')
             return False
-        if not bm.has_origin_remote():
-            bm.note("未检测到 origin 远端，已跳过推送。", 'tip')
+        remote = bm.get_default_remote()
+        if not bm.has_default_remote():
+            bm.note(f"未检测到 {remote} 远端，已跳过推送。", 'tip')
             return False
         with bm.LoadingIndicator(f"正在推送分支 [{branch}] 到远端"):
             if set_upstream:
-                ok, _, err = bm.run_git('push', '-u', 'origin', branch)
+                ok, _, err = bm.run_git('push', '-u', remote, branch)
             else:
-                ok, _, err = bm.run_git('push', 'origin', branch)
+                ok, _, err = bm.run_git('push', remote, branch)
         if ok:
             bm.note(f"已推送到远端: {branch}", 'success')
             return True

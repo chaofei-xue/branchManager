@@ -348,6 +348,19 @@ class BranchOperateTest(unittest.TestCase):
         self.assertEqual(subjects[0], "[DREO-DESC]desc_a,desc_b")
         self.assertEqual(subjects[1], f"[DREO-MERGE] {integration} <- {features[0]},{features[1]}")
 
+    def test_operate_push_uses_default_remote_name(self) -> None:
+        git(self.repo, "remote", "rename", "origin", "upstream")
+        result = subprocess.run(
+            [sys.executable, str(OPERATE), "1", "feature", "remote", "master", "--desc", "d", "--push"],
+            cwd=self.repo,
+            text=True,
+            capture_output=True,
+        )
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=SUCCESS"), msg=result.stdout)
+        branch = f"feature_remote_{date.today().strftime('%Y%m%d')}"
+        self.assertTrue(git(self.repo, "ls-remote", "--heads", "upstream", branch))
+
     def test_operate_update_succeeds_when_tracked_branches_were_deleted(self) -> None:
         feature = "feature_deleted_20260319"
         integration = "dev_3.6.0_20260319"
