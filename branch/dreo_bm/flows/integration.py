@@ -1,0 +1,330 @@
+"""菜单：集成分支的创建、添加开发分支、更新。"""
+
+from dreo_bm import constants, git_ops, markers, merge, ui
+
+
+# ─── 功能 2.1：创建集成分支 ───────────────────────────────────────
+
+def create_integration_branch():
+    ui.header("2.1  创建集成分支", icon=ui.UI['create_integration'])
+    git_ops.refresh_remote_refs()
+
+    feature_branches = git_ops.get_feature_branches()
+    if not feature_branches:
+        ui.note("没有找到开发分支（feature_ / bugfix_ 开头）。", 'error')
+        ui.note("请先使用「1. 创建开发分支」。", 'tip')
+        return
+
+    base = git_ops.get_master_branch()
+    if not base:
+        ui.note("未找到 master / main 分支。", 'error')
+        return
+
+    print(f"  {ui.icon_slot(ui.UI['type'], '36')} 请选择集成分支用途：")
+    env_idx = ui.select_one(
+        [
+            'dev     — 测试/日常环境集成',
+            'release — 预发/生产环境集成',
+            'custom  — 自定义分支名（不加前缀与日期）',
+        ],
+        "集成用途"
+    )
+    if env_idx is None:
+        return False
+    env_mode = ['dev', 'release', 'custom'][env_idx]
+
+    if env_mode == 'custom':
+        while True:
+            int_branch = ui.read_text_input(
+                "自定义分支名（将原样使用，不加前缀与日期；直接回车返回）",
+                prefix='> ',
+            )
+            if not int_branch:
+                return False
+            if int_branch in ('master', 'main') or int_branch == base:
+                ui.note("不能使用主干分支名，请重新输入。", 'warn')
+                continue
+            if git_ops.is_managed_feature_branch(int_branch):
+                ui.note("该名称符合开发分支命名，请改用「1. 创建开发分支」或更换名称。", 'warn')
+                continue
+            if not git_ops.is_valid_branch_name(int_branch):
+                ui.note("包含非法字符或不符合 Git 规范，请重新输入。", 'warn')
+                continue
+            break
+    else:
+        env_prefix = env_mode
+        date_suffix = constants.today_str()
+        while True:
+            version = ui.read_text_input(
+                f"版本号或名称（将创建: {env_prefix}_<版本>_{date_suffix}，直接回车返回）",
+                prefix='> ',
+            )
+            if not version:
+                return False
+            int_branch = f"{env_prefix}_{version}_{date_suffix}"
+            if not git_ops.is_valid_branch_name(int_branch):
+                ui.note("包含非法字符或不符合 Git 规范，请重新输入。", 'warn')
+                continue
+            break
+
+    # release 分支新增：选择集成来源方式
+    if env_mode == 'release':
+        dev_branches = [b for b in git_ops.get_integration_branches() if b.startswith('dev_')]
+        if dev_branches:
+            print(f"\n  {ui.icon_slot(ui.UI['select'], '36')} 请选择 release 集成来源：")
+            source_idx = ui.select_one([
+                '手动选择开发分支',
+                '从已有 dev 集成分支继承',
+            ], "集成来源")
+            if source_idx is None:
+                return False
+            if source_idx == 1:
+                print(f"\n  {ui.icon_slot(ui.UI['select'], '36')} 请选择要继承的 dev 集成分支：")
+                dev_idx = ui.select_one(
+                    [git_ops.branch_display_name(b) for b in dev_branches],
+                    "dev 集成分支",
+                )
+                if dev_idx is None:
+                    return False
+                source_dev = dev_branches[dev_idx]
+                inherited = get_merged_feature_branches(source_dev)
+                if not inherited:
+                    ui.note(f"[{source_dev}] 没有找到任何已集成的开发分支记录。", 'error')
+                    return
+                local_set = set(git_ops.get_local_branches())
+                remote_set = set(git_ops.get_remote_branches())
+                available = [b for b in inherited if b in local_set or b in remote_set]
+                missing = [b for b in inherited if b not in local_set and b not in remote_set]
+                if missing:
+                    ui.note(f"以下分支本地与远端均不存在，将跳过: {', '.join(missing)}", 'warn')
+                if not available:
+                    ui.note("所有继承的开发分支都已不存在，无法继续。", 'error')
+                    return
+                ui.note(f"从 [{source_dev}] 继承 {len(available)} 个开发分支: {', '.join(available)}", 'success')
+                feature_branches = available
+
+    if git_ops.has_local_branch(int_branch):
+        ui.note(f"分支 '{int_branch}' 已存在，请使用「2.3 添加新的开发分支」功能。", 'error')
+        return
+
+    if git_ops.has_remote_branch(int_branch):
+        ui.note(f"检测到同名远端集成分支 [{int_branch}]，将直接拉取到本地继续操作。", 'tip')
+        if not git_ops.ensure_local_branch(int_branch, checkout=True):
+            return
+        result = merge._merge_into_integration(int_branch, feature_branches, action_name="合并")
+        if result and result['succeeded']:
+            markers.write_integration_description_commit(int_branch, result['all_merged'])
+            git_ops.offer_push_branch(
+                int_branch,
+                prompt=f"是否将更新后的集成分支 [{int_branch}] 推送到远端？",
+            )
+        return
+
+    print(f"\n  {ui.icon_slot(ui.UI['build'], '36')} 从最新 {base} 创建集成分支 {int_branch}...")
+    if not merge.checkout_and_update_base(base):
+        return
+    ok, _, err = git_ops.run_git('checkout', '-b', int_branch)
+    if not ok:
+        ui.note(f"创建失败: {err}", 'error')
+        return
+    ui.note(f"已创建集成分支: {int_branch}", 'success')
+
+    result = merge._merge_into_integration(int_branch, feature_branches, action_name="合并")
+    if result is not False:
+        if result and result.get('succeeded'):
+            markers.write_integration_description_commit(int_branch, result['all_merged'])
+        git_ops.offer_push_branch(
+            int_branch,
+            set_upstream=True,
+            prompt=f"是否将集成分支 [{int_branch}] 推送到远端？",
+        )
+
+
+# ─── 功能 2.3：添加新的开发分支到集成分支 ────────────────────────
+
+def add_branches_to_integration():
+    ui.header("2.3  添加新的开发分支到集成分支", icon='➕')
+    git_ops.refresh_remote_refs()
+
+    int_branches = git_ops.get_integration_branches()
+    if not int_branches:
+        ui.note("没有找到集成分支，请先创建。", 'error')
+        return
+
+    print(f"  {ui.icon_slot(ui.UI['select'], '36')} 请选择目标集成分支：")
+    idx = ui.select_one([git_ops.branch_display_name(branch) for branch in int_branches])
+    if idx is None:
+        return False
+    int_branch = int_branches[idx]
+
+    # 已集成的分支
+    already = get_merged_feature_branches(int_branch)
+    already_set = set(already)
+    all_features = git_ops.get_feature_branches()
+    candidates = [b for b in all_features if b not in already_set]
+
+    if not candidates:
+        ui.note(f"所有开发分支均已集成到 [{int_branch}]，无可添加的分支。", 'tip')
+        return
+
+    if already:
+        print(f"\n  {ui.icon_slot(ui.UI['pinned'], '36')} 已集成: {', '.join(already)}")
+
+    result = merge._merge_into_integration(
+        int_branch, candidates, action_name="添加",
+        already_merged=already,
+    )
+    if result and result['succeeded']:
+        markers.write_integration_description_commit(int_branch, result['all_merged'])
+        git_ops.offer_push_branch(
+            int_branch,
+            prompt=f"是否将更新后的集成分支 [{int_branch}] 推送到远端？",
+        )
+    return result
+
+
+# ─── 功能 3：同步更新集成分支 ────────────────────────────────────
+
+def get_merged_feature_branches(int_branch):
+    """通过 DREO-MERGE 标志位查找曾被集成到该分支的所有开发分支
+    格式: [DREO-MERGE] {int_branch} <- branch1,branch2,...
+    """
+    integration_to_features, _ = git_ops.get_integration_relationships()
+    return list(integration_to_features.get(int_branch, []))
+
+
+def update_integration_branch():
+    ui.header("同步更新集成分支（先合并开发分支，再同步主干）", icon=ui.UI['sync'])
+    git_ops.refresh_remote_refs()
+
+    int_branches = git_ops.get_integration_branches()
+    if not int_branches:
+        ui.note("没有找到集成分支（dev_ / release_ 或带集成记录的自定义分支）。", 'error')
+        return
+
+    # 选择要更新的集成分支
+    print(f"  {ui.icon_slot(ui.UI['select'], '36')} 请选择要同步更新的集成分支：")
+    idx = ui.select_one([git_ops.branch_display_name(branch) for branch in int_branches])
+    if idx is None:
+        return False
+    int_branch = int_branches[idx]
+
+    # 通过标志位查找曾被集成的开发分支
+    print(f"\n  {ui.icon_slot('🔎', '36')} 正在查找 [{int_branch}] 的集成记录...")
+    merged_branches = get_merged_feature_branches(int_branch)
+
+    if not merged_branches:
+        ui.note("未找到任何集成记录。", 'error')
+        ui.note(f"仅识别通过本工具合并（含 {constants.MERGE_TAG} 标志）的分支。", 'tip')
+        return
+
+    local_set = set(git_ops.get_local_branches())
+    remote_set = set(git_ops.get_remote_branches())
+    existing = [b for b in merged_branches if b in local_set or b in remote_set]
+    missing  = [b for b in merged_branches if b not in local_set and b not in remote_set]
+
+    print(f"\n  {ui.icon_slot(ui.UI['records'], '36')} 检测到以下开发分支曾被集成到 [{int_branch}]：")
+    branch_lines = []
+    for b in merged_branches:
+        if b in remote_set and b in local_set:
+            tag = ' [本地 + 远端，更新时将优先使用远端]'
+        elif b in remote_set:
+            tag = ' [仅远端存在，更新时将直接使用远端]'
+        elif b in local_set:
+            tag = ' [仅本地存在]'
+        else:
+            tag = ' [本地与远端均不存在，将跳过]'
+        branch_lines.append(f"{b}{tag}")
+    ui.print_list(branch_lines)
+
+    if not existing:
+        ui.note("所有已集成的开发分支都已删除或不可用，本次无可同步内容，已跳过。", 'warn')
+        ui.summary_block("同步结果汇总", [
+            ('⏭️', f"无可同步的已集成开发分支: {int_branch}"),
+            (ui.UI['integration_branch'], f"当前所在集成分支: {git_ops.get_current_branch()}"),
+        ])
+        return True
+    if missing:
+        ui.note(f"{len(missing)} 个分支本地不存在，将跳过。", 'warn')
+
+    print(f"\n  {ui.icon_slot(ui.UI['sync'], '36')} 将先对以上 {len(existing)} 个分支执行 re-merge，只引入新增提交；完成后再同步主干。")
+    if not ui.confirm("确认同步？"):
+        ui.note("已取消。", 'warn')
+        return False
+
+    base = git_ops.get_master_branch()
+    if not base:
+        ui.note("未找到 master / main 分支。", 'error')
+        return
+
+    if not git_ops.sync_local_branch_with_remote(int_branch):
+        ui.summary_block("同步结果汇总", [
+            ('❌', f"集成分支同步失败，已停止后续操作: {int_branch}"),
+            (ui.UI['integration_branch'], f"当前所在集成分支: {git_ops.get_current_branch()}"),
+        ])
+        return False
+
+    ok, _, err = git_ops.run_git('checkout', int_branch)
+    if not git_ops.ensure_git_success(ok, err, f"切换到 [{int_branch}]"):
+        return False
+
+    succeeded, failed, skipped = [], [], []
+    for branch in existing:
+        if branch not in local_set and branch in remote_set:
+            if not git_ops.ensure_local_branch(branch):
+                failed.append(branch)
+                continue
+            local_set.add(branch)
+        elif branch not in local_set and branch not in remote_set:
+            failed.append(branch)
+            continue
+        source_ref = git_ops.branch_source_ref(branch)
+        _, ahead, _ = git_ops.run_git('rev-list', '--count', f'{int_branch}..{source_ref}')
+        new_commits = int(ahead) if ahead.isdigit() else 0
+
+        if new_commits == 0:
+            print(f"\n  {ui.icon_slot(ui.UI['skip'], '33')} [{branch}] 无新增提交，跳过。")
+            skipped.append(branch)
+            continue
+
+        latest_subject = git_ops.latest_commit_subject(source_ref)
+        latest_info = f"；最新提交: {latest_subject}" if latest_subject else ""
+        print(f"\n  {ui.icon_slot(ui.UI['merge'], '36')} [{branch}] 有 {new_commits} 个新提交{latest_info}，执行合并...")
+        if merge.do_merge(source_ref, display_branch=branch):
+            succeeded.append(branch)
+        else:
+            failed.append(branch)
+
+    base_sync_status = 'skipped_due_to_failed'
+    if failed:
+        ui.note("存在开发分支同步失败，已跳过主干同步，避免在未完整合并开发分支时继续叠加变更。", 'warn')
+    else:
+        base_sync_status = merge.sync_base_into_integration(int_branch, base, sync_integration=False)
+
+    rows = []
+    if base_sync_status == 'success':
+        rows.append(('🔄', f"已同步最新主干代码: {base}"))
+    elif base_sync_status == 'skipped':
+        rows.append(('📌', f"主干已是最新: {base}"))
+    elif base_sync_status == 'failed':
+        rows.append(('❌', f"主干同步失败: {base} -> {int_branch}"))
+    elif base_sync_status == 'skipped_due_to_failed':
+        rows.append(('⏭️', f"已跳过主干同步: {base}"))
+    if succeeded:
+        rows.append(('✅', f"已同步 ({len(succeeded)}): " + ", ".join(succeeded)))
+    if skipped:
+        rows.append(('⏭️', f"无变更 ({len(skipped)}): " + ", ".join(skipped)))
+    if failed:
+        rows.append(('❌', f"失败   ({len(failed)}): " + ", ".join(failed)))
+    rows.append((ui.UI['integration_branch'], f"当前所在集成分支: {git_ops.get_current_branch()}"))
+    ui.summary_block("同步结果汇总", rows)
+
+    if base_sync_status in ('failed', 'skipped_due_to_failed'):
+        return False
+
+    if base_sync_status == 'success' or succeeded:
+        git_ops.offer_push_branch(
+            int_branch,
+            prompt=f"是否将同步后的集成分支 [{int_branch}] 推送到远端？",
+        )
+    return True

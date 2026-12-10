@@ -20,6 +20,8 @@
 
 - [dreo_branch_manager.py](./dreo_branch_manager.py)
   交互式主脚本，适合日常人工操作。
+- [dreo_bm/](./dreo_bm/)
+  业务代码包（UI、Git 操作、各菜单流程、报告数据等），由安装器一并安装。
 - [dreo_branch_operate.py](./dreo_branch_operate.py)
   参数化入口，适合 Jenkins、CI 或脚本集成。
 - [dreo_branch_install.py](./dreo_branch_install.py)
@@ -283,7 +285,7 @@ branch
 
 版本来源：
 
-- [dreo_branch_manager.py](./dreo_branch_manager.py) 中的 `APP_VERSION`
+- [dreo_bm/app_version.py](./dreo_bm/app_version.py) 中的 `APP_VERSION`
 
 例如：
 

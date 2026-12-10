@@ -234,7 +234,7 @@ def patched_manager(**patches):
     stack = contextlib.ExitStack()
     try:
         for name, value in patches.items():
-            stack.enter_context(mock.patch.object(bm, name, value))
+            stack.enter_context(mock.patch.object(bm.owner_module(name), name, value))
         yield
     finally:
         stack.close()
@@ -464,7 +464,7 @@ def run() -> None:
             state["had_error"] = True
         return original_note(message, level)
 
-    with mock.patch.object(bm, "note", tracking_note):
+    with mock.patch.object(bm.owner_module("note"), "note", tracking_note):
         try:
             success = dispatch(args)
         except OperationFailure:

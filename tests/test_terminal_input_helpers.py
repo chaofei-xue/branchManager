@@ -43,7 +43,7 @@ class TerminalInputHelpersTest(unittest.TestCase):
         self.assertEqual(bm.display_width("\033[32m中文\033[0m"), 4)
 
     def test_wrapped_line_count_expands_for_wide_characters(self) -> None:
-        with mock.patch("dreo_branch_manager.shutil.get_terminal_size", return_value=mock.Mock(columns=20)):
+        with mock.patch("dreo_bm.ui.shutil.get_terminal_size", return_value=mock.Mock(columns=20)):
             self.assertEqual(bm.wrapped_line_count("  > test"), 1)
             self.assertEqual(bm.wrapped_line_count("  > 中文中文中文中文中文"), 2)
 
@@ -52,12 +52,12 @@ class TerminalInputHelpersTest(unittest.TestCase):
         fake_out = FakeTTYOut()
         bm._stdin_pushback.clear()
 
-        with mock.patch.object(bm.sys, "stdin", fake_in), \
-             mock.patch.object(bm.sys, "stdout", fake_out), \
-             mock.patch("dreo_branch_manager.termios.tcgetattr", return_value=["settings"]), \
-             mock.patch("dreo_branch_manager.termios.tcsetattr"), \
-             mock.patch("dreo_branch_manager.tty.setraw"), \
-             mock.patch("dreo_branch_manager.os.read", side_effect=[b"\x1b", b"[", b"A"]), \
+        with mock.patch.object(sys, "stdin", fake_in), \
+             mock.patch.object(sys, "stdout", fake_out), \
+             mock.patch("dreo_bm.ui.termios.tcgetattr", return_value=["settings"]), \
+             mock.patch("dreo_bm.ui.termios.tcsetattr"), \
+             mock.patch("dreo_bm.ui.tty.setraw"), \
+             mock.patch("dreo_bm.ui.os.read", side_effect=[b"\x1b", b"[", b"A"]), \
              mock.patch("select.select", side_effect=[([0], [], []), ([0], [], [])]):
             result = bm.read_menu_input()
 
@@ -68,13 +68,13 @@ class TerminalInputHelpersTest(unittest.TestCase):
         fake_out = FakeTTYOut()
         bm._stdin_pushback.clear()
 
-        with mock.patch.object(bm.sys, "stdin", fake_in), \
-             mock.patch.object(bm.sys, "stdout", fake_out), \
-             mock.patch("dreo_branch_manager.termios.tcgetattr", return_value=["settings"]), \
-             mock.patch("dreo_branch_manager.termios.tcsetattr"), \
-             mock.patch("dreo_branch_manager.tty.setraw"), \
+        with mock.patch.object(sys, "stdin", fake_in), \
+             mock.patch.object(sys, "stdout", fake_out), \
+             mock.patch("dreo_bm.ui.termios.tcgetattr", return_value=["settings"]), \
+             mock.patch("dreo_bm.ui.termios.tcsetattr"), \
+             mock.patch("dreo_bm.ui.tty.setraw"), \
              mock.patch(
-                 "dreo_branch_manager.os.read",
+                 "dreo_bm.ui.os.read",
                  side_effect=[b"a", b"\x1b", b"[", b"A", b"b", b"\r"],
              ), \
              mock.patch(
@@ -92,12 +92,12 @@ class TerminalInputHelpersTest(unittest.TestCase):
         bm._stdin_pushback.clear()
         reads = [b"1", b"\r", b"\n"]
 
-        with mock.patch.object(bm.sys, "stdin", fake_in), \
-             mock.patch.object(bm.sys, "stdout", fake_out), \
-             mock.patch("dreo_branch_manager.termios.tcgetattr", return_value=["settings"]), \
-             mock.patch("dreo_branch_manager.termios.tcsetattr"), \
-             mock.patch("dreo_branch_manager.tty.setraw"), \
-             mock.patch("dreo_branch_manager.os.read", side_effect=reads), \
+        with mock.patch.object(sys, "stdin", fake_in), \
+             mock.patch.object(sys, "stdout", fake_out), \
+             mock.patch("dreo_bm.ui.termios.tcgetattr", return_value=["settings"]), \
+             mock.patch("dreo_bm.ui.termios.tcsetattr"), \
+             mock.patch("dreo_bm.ui.tty.setraw"), \
+             mock.patch("dreo_bm.ui.os.read", side_effect=reads), \
              mock.patch("select.select", return_value=([0], [], [])):
             result = bm.read_menu_input()
 
@@ -106,13 +106,13 @@ class TerminalInputHelpersTest(unittest.TestCase):
 
     def test_select_many_confirms_on_first_enter(self) -> None:
         options = [f"opt_{i}" for i in range(25)]
-        with mock.patch("dreo_branch_manager.read_menu_input", return_value="1,3"):
+        with mock.patch("dreo_bm.ui.read_menu_input", return_value="1,3"):
             result = bm.select_many(options)
 
         self.assertEqual(result, [0, 2])
 
     def test_has_merge_conflict_detects_unmerged_files(self) -> None:
-        with mock.patch("dreo_branch_manager.get_unmerged_files", return_value=["README.md"]):
+        with mock.patch("dreo_bm.git_ops.get_unmerged_files", return_value=["README.md"]):
             self.assertTrue(bm._has_merge_conflict("", ""))
 
     def test_get_merged_feature_branches_matches_exact_prefix(self) -> None:
@@ -123,7 +123,7 @@ class TerminalInputHelpersTest(unittest.TestCase):
             f"{bm.MERGE_TAG} {other_branch} <- feature_wrong_{bm.today_str()}",
             "noise line",
         ])
-        with mock.patch("dreo_branch_manager.run_git", return_value=(True, log, "")):
+        with mock.patch("dreo_bm.git_ops.run_git", return_value=(True, log, "")):
             merged = bm.get_merged_feature_branches(int_branch)
 
         self.assertEqual(merged, [f"feature_a_{bm.today_str()}"])
@@ -139,8 +139,8 @@ class TerminalInputHelpersTest(unittest.TestCase):
                 return True, '', ''
             return True, '', ''
 
-        with mock.patch("dreo_branch_manager.run_git", side_effect=fake_run_git), \
-             mock.patch("dreo_branch_manager.confirm") as confirm_mock:
+        with mock.patch("dreo_bm.git_ops.run_git", side_effect=fake_run_git), \
+             mock.patch("dreo_bm.ui.confirm") as confirm_mock:
             bm.check_rerere()
 
         self.assertIn(('config', '--local', 'rerere.enabled', 'true'), calls)

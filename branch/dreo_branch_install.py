@@ -3,7 +3,7 @@
 安装 dreo_branch_manager.py 到 macOS / Linux 用户环境。
 
 功能：
-1. 复制 dreo_branch_manager.py / dreo_branch_operate.py / branch_report_templates.py 到用户目录。
+1. 复制 dreo_branch_manager.py / dreo_branch_operate.py / branch_report_templates.py 及 dreo_bm 包到用户目录。
 2. 生成 dreo_branch_manager / branch / dbm / dreo_branch_operate 启动命令。
 3. 自动为常见 shell 配置 PATH，确保新终端可直接运行。
 4. 支持安装、更新和卸载。
@@ -33,6 +33,8 @@ ACTION_INSTALL = "install"
 ACTION_UPDATE = "update"
 ACTION_UNINSTALL = "uninstall"
 METADATA_FILE = "dreo_branch_manager_meta.json"
+PACKAGE_NAME = "dreo_bm"
+VERSION_FILE = "app_version.py"
 VERSION_RE = re.compile(r'^APP_VERSION\s*=\s*[\'"]([^\'"]+)[\'"]', re.MULTILINE)
 
 
@@ -117,6 +119,8 @@ def resolve_paths(args: argparse.Namespace) -> dict[str, Path]:
     target_operate_script = install_dir / "dreo_branch_operate.py"
     report_template_source = source.with_name("branch_report_templates.py")
     target_report_template = install_dir / "branch_report_templates.py"
+    package_source = source.with_name(PACKAGE_NAME)
+    target_package = install_dir / PACKAGE_NAME
     metadata_path = install_dir / METADATA_FILE
     return {
         "home": home,
@@ -128,6 +132,8 @@ def resolve_paths(args: argparse.Namespace) -> dict[str, Path]:
         "target_script": target_script,
         "target_operate_script": target_operate_script,
         "target_report_template": target_report_template,
+        "package_source": package_source,
+        "target_package": target_package,
         "metadata_path": metadata_path,
     }
 
@@ -145,12 +151,16 @@ def git_output(cwd: Path, *args: str) -> str:
 
 
 def extract_app_version(source: Path) -> str:
-    try:
-        content = source.read_text(encoding="utf-8")
-    except OSError:
-        return ""
-    match = VERSION_RE.search(content)
-    return match.group(1).strip() if match else ""
+    # 版本号维护在 dreo_bm/app_version.py；旧版单文件脚本则直接写在主脚本里。
+    for candidate in (source.with_name(PACKAGE_NAME) / VERSION_FILE, source):
+        try:
+            content = candidate.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        match = VERSION_RE.search(content)
+        if match:
+            return match.group(1).strip()
+    return ""
 
 
 def build_install_metadata(paths: dict[str, Path]) -> dict[str, str]:
@@ -165,6 +175,7 @@ def build_install_metadata(paths: dict[str, Path]) -> dict[str, str]:
         "source_install_script": str(paths["source"].with_name("dreo_branch_install.py")),
         "source_operate_script": str(paths["operate_source"]),
         "source_report_template": str(paths["report_template_source"]),
+        "source_package": str(paths["package_source"]),
         "source_repo": source_repo,
         "source_repo_branch": source_branch,
         "source_remote_name": remote_name,
@@ -241,6 +252,20 @@ def copy_optional_script(source: Path, target_script: Path, label: str) -> bool:
     mode = target_script.stat().st_mode
     target_script.chmod(mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     success(f"已安装{label}: {target_script}")
+    return True
+
+
+def copy_package(source: Path, target: Path) -> bool:
+    if not source.is_dir():
+        warn(f"未找到业务代码包，已跳过安装: {source}")
+        return False
+    if target.exists() and target.resolve() == source.resolve():
+        return True
+    # 整体替换，避免旧版本遗留的模块文件被继续导入
+    if target.exists():
+        shutil.rmtree(target)
+    shutil.copytree(source, target, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    success(f"已安装业务代码包: {target}")
     return True
 
 
@@ -493,6 +518,7 @@ def install_or_update(args: argparse.Namespace, action: str) -> None:
     ensure_dir(paths["bin_dir"])
 
     copy_main_script(paths["source"], paths["target_script"])
+    copy_package(paths["package_source"], paths["target_package"])
     copy_optional_script(paths["report_template_source"], paths["target_report_template"], "报告模板脚本")
     launchers = install_launchers(paths["bin_dir"], paths["target_script"])
     if copy_optional_script(paths["operate_source"], paths["target_operate_script"], "参数化操作脚本"):
@@ -540,6 +566,13 @@ def uninstall(args: argparse.Namespace) -> None:
     ):
         if remove_file_if_exists(paths["target_report_template"], "报告模板脚本"):
             removed_files.append(paths["target_report_template"])
+    if (
+        paths["target_package"].is_dir()
+        and paths["target_package"].resolve() != paths["package_source"].resolve()
+    ):
+        shutil.rmtree(paths["target_package"])
+        success(f"已删除业务代码包: {paths['target_package']}")
+        removed_files.append(paths["target_package"])
     if remove_file_if_exists(paths["metadata_path"], "安装元信息"):
         removed_files.append(paths["metadata_path"])
 
