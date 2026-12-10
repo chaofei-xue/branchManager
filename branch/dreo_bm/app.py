@@ -77,6 +77,7 @@ def menu_integration():
         ("创建集成分支",                   integration.create_integration_branch),
         ("更新集成分支（同步已集成分支新提交）", integration.update_integration_branch),
         ("添加新的开发分支到集成分支",        integration.add_branches_to_integration),
+        ("查看集成分支（描述与已集成的开发分支）", integration.view_integration_branch),
     ])
 
 

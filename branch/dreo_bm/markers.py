@@ -48,6 +48,11 @@ def get_branch_description(branch):
         ref = git_ops.branch_source_ref(branch)
     else:
         ref = branch
+    return get_ref_description(ref)
+
+
+def get_ref_description(ref):
+    """读取指定引用 first-parent 链上最近一条 [DREO-DESC] 描述，未找到时返回空字符串。"""
     ok, log, _ = git_ops.run_git(
         'log', ref, '--first-parent', '-F', f'--grep={constants.DESC_TAG}',
         '--pretty=format:%s', capture=True,

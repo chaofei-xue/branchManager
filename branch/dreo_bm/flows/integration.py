@@ -392,3 +392,66 @@ def update_integration_branch():
             prompt=f"是否将同步后的集成分支 [{int_branch}] 推送到远端？",
         )
     return True
+
+
+# ─── 功能 2.4：查看集成分支 ──────────────────────────────────────
+
+def _view_description_ref(int_branch, local_branches, remote_branches):
+    """选择读取描述的引用，返回 (引用, 本地未推送的提交数)。
+
+    开发分支列表来自 git log --all，包含本地未推送的追踪提交；描述也要读同一份历史，
+    否则「添加开发分支」后未推送时，列表里有新分支、描述里却没有。
+    本地包含远端全部提交（领先或相同）时读本地，其余情况（仅远端、本地落后、分叉）读远端。
+    """
+    has_local = int_branch in local_branches
+    remote_ref = f"{git_ops.get_default_remote()}/{int_branch}" if int_branch in remote_branches else None
+    if not remote_ref:
+        return int_branch, 0
+    if not has_local:
+        return remote_ref, 0
+    if not git_ops.run_git('merge-base', '--is-ancestor', remote_ref, int_branch)[0]:
+        return remote_ref, 0
+    _, ahead, _ = git_ops.run_git('rev-list', '--count', f'{remote_ref}..{int_branch}')
+    return int_branch, int(ahead) if ahead.isdigit() else 0
+
+
+def view_integration_branch():
+    """查看集成分支的描述（最新 [DREO-DESC]）与已集成的开发分支（[DREO-MERGE] 记录）。"""
+    ui.header("2.4  查看集成分支", icon=ui.UI['records'])
+    git_ops.refresh_remote_refs()
+
+    # 本地 / 远端分支只查询一次，列表与位置标注都复用，避免每个分支都单独执行 git
+    local_branches = set(git_ops.get_local_branches())
+    remote_branches = set(git_ops.get_remote_branches())
+    int_branches = git_ops.get_integration_branches(local_branches, remote_branches)
+    if not int_branches:
+        ui.note("没有找到集成分支（dev_ / release_ 或带集成记录的自定义分支）。", 'error')
+        return
+
+    print(f"  {ui.icon_slot(ui.UI['select'], '36')} 请选择要查看的集成分支：")
+    idx = ui.select_one([
+        f"{branch}  [远端]" if branch not in local_branches and branch in remote_branches else branch
+        for branch in int_branches
+    ])
+    if idx is None:
+        return False
+    int_branch = int_branches[idx]
+
+    desc_ref, unpushed = _view_description_ref(int_branch, local_branches, remote_branches)
+    description = markers.get_ref_description(desc_ref)
+    features = get_merged_feature_branches(int_branch)
+
+    print()
+    print(f"  集成分支: {git_ops.format_branch_with_sets(int_branch, local_branches, remote_branches)}")
+    if unpushed:
+        ui.note(f"本地有 {unpushed} 个提交未推送到远端，以下内容按本地显示。", 'tip')
+    print(f"  描述:     {description or '未记录描述'}")
+    if features:
+        print(f"  已集成开发分支（{len(features)}）:")
+        ui.print_list([
+            git_ops.format_branch_with_sets(branch, local_branches, remote_branches)
+            for branch in features
+        ], icon='-')
+    else:
+        print("  已集成开发分支: 未记录已集成的开发分支")
+    return True

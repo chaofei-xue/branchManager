@@ -144,6 +144,89 @@ class RemoteBranchSupportTest(unittest.TestCase):
         git(self.repo, "checkout", "master")
         git(self.repo, "branch", "-D", name)
 
+    def test_view_integration_branch_shows_description_and_features(self) -> None:
+        feature_a = f"feature_viewa_{TEST_DATE}"
+        feature_b = f"feature_viewb_{TEST_DATE}"
+        integration = f"dev_1.0.0_view_{TEST_DATE}"
+        run_flow(self.repo, bm.create_feature_branch, ["1", "viewa", "登录开发", "y"])
+        git(self.repo, "checkout", "master")
+        run_flow(self.repo, bm.create_feature_branch, ["1", "viewb", "注册开发", "y"])
+        git(self.repo, "checkout", "master")
+        self.tag_version("1.0.0")
+        run_flow(self.repo, bm.create_integration_branch, ["1", "view", "all", "y", "y"])
+        git(self.repo, "checkout", "master")
+        # 开发分支删除后仍保留在集成记录里，标注为不存在
+        git(self.repo, "branch", "-D", feature_a)
+        git(self.repo, "push", "origin", "--delete", feature_a)
+
+        result, output = run_flow(self.repo, bm.view_integration_branch, ["1"])
+
+        self.assertTrue(result)
+        self.assertIn(f"集成分支: {integration}  [本地 + 远端]", output)
+        desc_line = next(line for line in output.splitlines() if line.strip().startswith("描述:"))
+        self.assertEqual(set(desc_line.split(":", 1)[1].strip().split(",")), {"登录开发", "注册开发"})
+        self.assertIn("已集成开发分支（2）:", output)
+        self.assertIn(f"- {feature_a}  [不存在]", output)
+        self.assertIn(f"- {feature_b}  [本地 + 远端]", output)
+
+    def create_viewed_integration(self) -> str:
+        """创建已推送、集成了 viewa 的 dev 分支，再在本地追加 viewc 但不推送。"""
+        integration = f"dev_1.0.0_view_{TEST_DATE}"
+        run_flow(self.repo, bm.create_feature_branch, ["1", "viewa", "登录开发", "y"])
+        git(self.repo, "checkout", "master")
+        self.tag_version("1.0.0")
+        run_flow(self.repo, bm.create_integration_branch, ["1", "view", "all", "y", "y"])
+        git(self.repo, "checkout", "master")
+        run_flow(self.repo, bm.create_feature_branch, ["1", "viewc", "支付开发", "y"])
+        git(self.repo, "checkout", "master")
+        # 选中唯一的集成分支与唯一的候选开发分支，最后不推送
+        run_flow(self.repo, bm.add_branches_to_integration, ["1", "1", "y", "n"])
+        git(self.repo, "checkout", "master")
+        return integration
+
+    def test_view_integration_branch_uses_local_when_ahead_of_remote(self) -> None:
+        integration = self.create_viewed_integration()
+        self.assertNotEqual(
+            git(self.repo, "rev-parse", integration),
+            git(self.repo, "rev-parse", f"origin/{integration}"),
+        )
+
+        _, output = run_flow(self.repo, bm.view_integration_branch, ["1"])
+
+        self.assertIn("个提交未推送到远端", output)
+        desc_line = next(line for line in output.splitlines() if line.strip().startswith("描述:"))
+        self.assertEqual(set(desc_line.split(":", 1)[1].strip().split(",")), {"登录开发", "支付开发"})
+        self.assertIn("已集成开发分支（2）:", output)
+
+    def test_view_integration_branch_uses_remote_when_local_is_behind(self) -> None:
+        integration = self.create_viewed_integration()
+        # 推送后把本地回退到旧版本：本地落后远端，应读远端最新描述
+        git(self.repo, "push", "origin", integration)
+        git(self.repo, "branch", "-f", integration, f"{integration}~2")
+
+        _, output = run_flow(self.repo, bm.view_integration_branch, ["1"])
+
+        self.assertNotIn("未推送到远端", output)
+        desc_line = next(line for line in output.splitlines() if line.strip().startswith("描述:"))
+        self.assertEqual(set(desc_line.split(":", 1)[1].strip().split(",")), {"登录开发", "支付开发"})
+
+    def test_view_integration_branch_without_records(self) -> None:
+        integration = f"dev_1.0.0_empty_{TEST_DATE}"
+        self.create_remote_integration(integration)
+
+        result, output = run_flow(self.repo, bm.view_integration_branch, ["1"])
+
+        self.assertTrue(result)
+        self.assertIn(f"集成分支: {integration}  [仅远端]", output)
+        self.assertIn("描述:     未记录描述", output)
+        self.assertIn("已集成开发分支: 未记录已集成的开发分支", output)
+
+    def test_view_integration_branch_without_integration_branches(self) -> None:
+        result, output = run_flow(self.repo, bm.view_integration_branch, [])
+
+        self.assertIsNone(result)
+        self.assertIn("没有找到集成分支", output)
+
     def test_create_feature_branch_restores_remote_only_branch(self) -> None:
         branch = f"feature_test_{TEST_DATE}"
         self.create_remote_feature(branch, "remote feature commit")
