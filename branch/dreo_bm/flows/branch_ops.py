@@ -20,6 +20,12 @@ def _unmerged_refs(branch, base_ref, check_local, check_remote):
     ]
 
 
+def _remote_branch_gone(remote, branch):
+    """远端确认不存在该分支时返回 True；查询失败（如网络问题）不算不存在。"""
+    ok, out, _ = git_ops.run_git('ls-remote', '--heads', remote, f"refs/heads/{branch}")
+    return ok and not out
+
+
 def delete_named_branches(branches, include_remote=False):
     local_branches = set(git_ops.get_local_branches())
     remote_branches = set(git_ops.get_remote_branches()) if include_remote else set()
@@ -44,6 +50,9 @@ def delete_named_branches(branches, include_remote=False):
             ui.note(f"未找到分支，已跳过: {branch}", 'warn')
             continue
 
+        remote = git_ops.get_default_remote()
+        # 记下合入检查时看到的远端提交，删除时作为 lease：远端之后又有新提交就拒绝删除
+        remote_sha = git_ops.run_git('rev-parse', f"refs/remotes/{remote}/{branch}")[1] if has_remote else ''
         unmerged = _unmerged_refs(branch, base_ref, has_local, has_remote)
         if unmerged:
             target = base or '主干'
@@ -56,27 +65,33 @@ def delete_named_branches(branches, include_remote=False):
         local_deleted = False
         remote_deleted = False
 
+        # 先删远端：远端因 lease / 权限 / 网络被拒时本地分支还在，失败结果与实际一致
+        if has_remote:
+            rok, _, rerr = git_ops.run_git(
+                'push', f"--force-with-lease={branch}:{remote_sha}", remote, '--delete', branch,
+            )
+            if rok:
+                remote_deleted = True
+                ui.note(f"远端已删除: {branch}", 'success')
+            elif _remote_branch_gone(remote, branch):
+                # 远端分支已被别人删除（本地远端引用过期），结果与删除成功一致
+                remote_deleted = True
+                ui.note(f"远端分支已不存在，视为已删除: {branch}", 'tip')
+            else:
+                ui.note(f"远端删除失败，本地分支已保留: {rerr}", 'error')
+                failed.append(branch)
+                continue
+
         if has_local:
             # 合入检查已在上面完成（或用户已确认强制删除），这里统一用 -D，
             # 避免 -d 按 upstream / HEAD 判断得出与主干无关的结果。
             ok, _, err = git_ops.run_git('branch', '-D', branch)
             if not ok:
-                failed.append(branch)
-                ui.note(f"删除失败: {err}", 'error')
+                ui.note(f"本地删除失败: {err}", 'error')
+                failed.append(f"{branch}（远端已删除，本地删除失败）" if remote_deleted else branch)
                 continue
             local_deleted = True
             ui.note(f"本地已删除: {branch}", 'success')
-
-        if has_remote:
-            remote = git_ops.get_default_remote()
-            rok, _, rerr = git_ops.run_git('push', remote, '--delete', branch)
-            if rok:
-                remote_deleted = True
-                ui.note(f"远端已删除: {branch}", 'success')
-            else:
-                ui.note(f"远端删除失败: {rerr}", 'error')
-                failed.append(f"{branch}（本地已删除，远端删除失败）" if local_deleted else branch)
-                continue
 
         details = []
         if local_deleted:
@@ -97,6 +112,11 @@ def delete_named_branches(branches, include_remote=False):
 def delete_branches(include_remote=False):
     mode = "本地 + 云端" if include_remote else "仅本地"
     ui.header(f"删除分支（{mode}）", icon=ui.UI['delete'])
+    # 合入检查与远端删除都依赖远端引用，先刷新，避免按过期信息误删或误报失败
+    if not git_ops.refresh_remote_refs() and include_remote and git_ops.has_default_remote():
+        if not ui.confirm("远端信息刷新失败，是否按本地缓存的远端信息继续删除？"):
+            ui.note("已取消。", 'warn')
+            return False
 
     with ui.LoadingIndicator("正在整理可删除分支列表"):
         local_branches = set(git_ops.get_local_branches())
