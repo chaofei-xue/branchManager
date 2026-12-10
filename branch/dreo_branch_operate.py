@@ -70,7 +70,8 @@ def parse_args() -> argparse.Namespace:
             "  7 1 <分支1> [分支2 ...]\n"
             "      删除本地分支。\n\n"
             "  7 2 <分支1> [分支2 ...]\n"
-            "      删除本地 + 云端分支。\n\n"
+            "      删除本地 + 云端分支。\n"
+            "      含未合并提交的分支默认不删除；加 --force 才强制删除（提交将丢失）。\n\n"
             "示例:\n"
             "  dreo_branch_operate 2 2 dev_3.6.0_20260319\n"
             "  dreo_branch_operate 1 feature test1 master\n"
@@ -93,6 +94,11 @@ def parse_args() -> argparse.Namespace:
         "--delete-related",
         action="store_true",
         help="用于“合并集成分支到 master”场景，合并成功后自动删除关联开发分支。",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="用于删除分支场景（7 / 5 --delete-related），允许强制删除含未合并提交的分支（提交将丢失）。",
     )
     parser.add_argument(
         "--desc",
@@ -164,10 +170,12 @@ def make_select_many(targets: list[str]):
     return _select_many
 
 
-def make_confirm(enable_delete_related: bool):
+def make_confirm(enable_delete_related: bool, enable_force_delete: bool = False):
     def _confirm(prompt: str) -> bool:
         if "删除这些关联开发分支" in prompt:
             return enable_delete_related
+        if "强制删除" in prompt:
+            return enable_force_delete
         return True
 
     return _confirm
@@ -398,7 +406,7 @@ def run_merge_to_master(args: argparse.Namespace) -> bool:
     release_branch = args.params[0]
     with patched_manager(
         select_one=make_select_one([release_branch]),
-        confirm=make_confirm(enable_delete_related=args.delete_related),
+        confirm=make_confirm(enable_delete_related=args.delete_related, enable_force_delete=args.force),
         offer_publish_release=make_offer_publish_release(args.push),
         handle_conflict=make_noninteractive_conflict_handler(),
     ):
@@ -419,9 +427,12 @@ def run_delete_branches(args: argparse.Namespace) -> bool:
     include_remote = args.menu2 == "2"
     with patched_manager(
         select_many=make_select_many(args.params),
-        confirm=make_confirm(enable_delete_related=False),
+        confirm=make_confirm(enable_delete_related=False, enable_force_delete=args.force),
     ):
         result = bm.delete_branches(include_remote=include_remote)
+    if isinstance(result, dict) and result['failed']:
+        bm.note(f"以下分支未删除: {', '.join(result['failed'])}", 'error')
+        return False
     return result is not False
 
 

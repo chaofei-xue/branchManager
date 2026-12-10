@@ -424,16 +424,17 @@ git config --local rerere.enabled true
 - `2 3 <integration_branch> <branch...>`
 - `3 <remote_branch>`
 - `4`
-- `5 <release_branch> [--push] [--delete-related]`
+- `5 <release_branch> [--push] [--delete-related] [--force]`
 - `6`
-- `7 1 <branch...>`
-- `7 2 <branch...>`
+- `7 1 <branch...> [--force]`
+- `7 2 <branch...> [--force]`
 
 参数模式下的重要行为：
 
 - 分支已存在时直接失败，不会进入交互重试
 - 冲突直接失败
-- `--push` 时会推送
+- `--push` 时会推送；创建 / 添加集成分支时只要有开发分支合并失败，就跳过推送
+- 删除分支时，含未合并提交的分支默认保留并判定失败；只有加 `--force` 才强制删除
 - 历史关联开发分支已删除时，更新集成分支仍返回成功，只给 warning
 - `--desc` 仅作用于菜单 `1` 创建开发分支且为必填；写入 `[DREO-DESC]<desc>` 描述提交
 

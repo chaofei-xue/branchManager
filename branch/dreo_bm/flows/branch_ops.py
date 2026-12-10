@@ -25,7 +25,7 @@ def delete_named_branches(branches, include_remote=False):
         if branch in local_branches:
             ok, _, err = git_ops.run_git('branch', '-d', branch)
             if not ok:
-                ui.note(f"[{branch}] 包含未合并的提交，无法安全删除。", 'error')
+                ui.note(f"[{branch}] 包含未合并的提交，无法安全删除。", 'warn')
                 if ui.confirm(f"强制删除 [{branch}]？（提交将丢失）"):
                     ok, _, err = git_ops.run_git('branch', '-D', branch)
                 else:
@@ -125,7 +125,7 @@ def delete_branches(include_remote=False):
         ui.note("已取消。", 'warn')
         return False
 
-    delete_named_branches(selected, include_remote=include_remote)
+    return delete_named_branches(selected, include_remote=include_remote)
 
 
 # ─── 功能 6：合并 master 到当前分支 ──────────────────────────────
