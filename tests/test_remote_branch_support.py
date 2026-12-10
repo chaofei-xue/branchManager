@@ -592,12 +592,27 @@ class RemoteBranchSupportTest(unittest.TestCase):
         _, output = run_flow(
             self.repo,
             lambda: bm.delete_branches(include_remote=True),
-            ["1", "y"],
+            ["1", "y", "y"],
         )
 
         remote_refs = git(self.repo, "branch", "-r", "--format=%(refname:short)")
         self.assertNotIn(f"origin/{branch}", remote_refs.splitlines())
+        self.assertIn("有未合入 master 的提交", output)
         self.assertIn("远端已删除", output)
+
+    def test_delete_remote_only_branch_keeps_it_when_force_is_declined(self) -> None:
+        branch = f"feature_delete_keep_{TEST_DATE}"
+        self.create_remote_feature(branch, "keep me")
+
+        _, output = run_flow(
+            self.repo,
+            lambda: bm.delete_branches(include_remote=True),
+            ["1", "y", "n"],
+        )
+
+        remote_refs = git(self.repo, "branch", "-r", "--format=%(refname:short)")
+        self.assertIn(f"origin/{branch}", remote_refs.splitlines())
+        self.assertIn(f"已跳过: {branch}", output)
 
     def test_add_branches_to_integration_syncs_remote_target_and_prefers_remote_feature(self) -> None:
         feature = f"feature_add_remote_{TEST_DATE}"

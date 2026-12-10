@@ -361,6 +361,65 @@ class BranchOperateTest(unittest.TestCase):
         branch = f"feature_remote_{date.today().strftime('%Y%m%d')}"
         self.assertTrue(git(self.repo, "ls-remote", "--heads", "upstream", branch))
 
+    def make_pushed_feature(self, name: str, merge_into_master: bool) -> str:
+        branch = f"feature_{name}_20260319"
+        git(self.repo, "checkout", "-b", branch, "master")
+        (self.repo / f"{name}.txt").write_text(f"{name}\n", encoding="utf-8")
+        git(self.repo, "add", f"{name}.txt")
+        git(self.repo, "commit", "-m", f"{name} work")
+        git(self.repo, "push", "-u", "origin", branch)
+        git(self.repo, "checkout", "master")
+        if merge_into_master:
+            git(self.repo, "merge", "--no-ff", "--no-edit", branch)
+            git(self.repo, "push", "origin", "master")
+        return branch
+
+    def run_delete(self, *extra: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(OPERATE), "7", "2", *extra],
+            cwd=self.repo,
+            text=True,
+            capture_output=True,
+        )
+
+    def test_operate_delete_keeps_pushed_branch_not_merged_into_master(self) -> None:
+        branch = self.make_pushed_feature("pushed", merge_into_master=False)
+
+        result = self.run_delete(branch)
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"), msg=result.stdout)
+        self.assertEqual(git(self.repo, "branch", "--list", branch).strip(" *"), branch)
+        self.assertTrue(self.remote_has_branch(branch))
+
+    def test_operate_delete_keeps_remote_only_branch_not_merged_into_master(self) -> None:
+        branch = self.make_pushed_feature("remote_only", merge_into_master=False)
+        git(self.repo, "branch", "-D", branch)
+
+        result = self.run_delete(branch)
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"), msg=result.stdout)
+        self.assertTrue(self.remote_has_branch(branch))
+
+    def test_operate_delete_removes_branch_merged_into_master_without_force(self) -> None:
+        branch = self.make_pushed_feature("merged", merge_into_master=True)
+
+        result = self.run_delete(branch)
+
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=SUCCESS"), msg=result.stdout)
+        self.assertEqual(git(self.repo, "branch", "--list", branch), "")
+        self.assertFalse(self.remote_has_branch(branch))
+
+    def test_operate_delete_fails_when_remote_rejects_deletion(self) -> None:
+        branch = self.make_pushed_feature("deny", merge_into_master=True)
+        git(self.remote, "config", "receive.denyDeletes", "true")
+
+        result = self.run_delete(branch)
+
+        self.assertNotEqual(result.returncode, 0, msg=result.stdout)
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"), msg=result.stdout)
+        self.assertIn("远端删除失败", result.stdout)
+        self.assertTrue(self.remote_has_branch(branch))
+
     def test_operate_update_succeeds_when_tracked_branches_were_deleted(self) -> None:
         feature = "feature_deleted_20260319"
         integration = "dev_3.6.0_20260319"
