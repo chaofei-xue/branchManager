@@ -321,7 +321,7 @@ def update_and_resolve_master_conflict() -> None:
 def run_validation(verbose: bool = True) -> Path:
     global FIRST_SYNC_SUCCESS_BRANCH, FIRST_SYNC_FAILED_BRANCH
     original_today_str = bm.today_str
-    bm.today_str = lambda: TEST_DATE
+    bm.owner_module("today_str").today_str = lambda: TEST_DATE
     FIRST_SYNC_SUCCESS_BRANCH = None
     FIRST_SYNC_FAILED_BRANCH = None
     try:
@@ -356,7 +356,7 @@ def run_validation(verbose: bool = True) -> Path:
         log(f"临时测试仓库保留在: {TEST_REPO}", verbose)
         return TEST_REPO
     finally:
-        bm.today_str = original_today_str
+        bm.owner_module("today_str").today_str = original_today_str
 
 
 def main() -> int:

@@ -7,7 +7,19 @@
 当前核心代码位于 `branch/` 目录：
 
 - `dreo_branch_manager.py`
-  交互式主脚本
+  交互式入口（很薄），同时是 `import dreo_branch_manager as bm` 的兼容层：`bm.xxx` 实时转发到定义 xxx 的模块
+- `dreo_bm/`
+  业务代码包，按职责拆分：
+  - `app_version.py`：版本号
+  - `constants.py`：命名规则、`MERGE_TAG` / `DESC_TAG`、`today_str`
+  - `ui.py`：终端 UI、输入、分页选择、确认
+  - `git_ops.py`：Git 底层操作、远端识别、分支查询与同步
+  - `markers.py`：`[DREO-MERGE]` / `[DREO-DESC]` 追踪提交读写
+  - `merge.py`：合并、冲突处理、集成分支合并公共步骤
+  - `report.py`：报告数据收集与事件整理
+  - `self_update.py`：安装元信息与自更新
+  - `flows/feature.py`、`flows/integration.py`、`flows/release.py`、`flows/branch_ops.py`：各菜单业务流程
+  - `app.py`：主菜单与入口
 - `dreo_branch_operate.py`
   参数化入口，适合 Jenkins / CI
 - `dreo_branch_install.py`
@@ -30,10 +42,10 @@
 
 版本来源：
 
-- `dreo_branch_manager.py` 中的：
+- `dreo_bm/app_version.py` 中的：
 
 ```python
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.8"
 ```
 
 更新版本时，只需要修改这一个值，然后重新执行安装器更新即可。
@@ -46,9 +58,9 @@ APP_VERSION = "1.0.4"
 
 ## 3. 三个脚本的职责
 
-### 3.1 `dreo_branch_manager.py`
+### 3.1 `dreo_branch_manager.py` + `dreo_bm/`
 
-这是主入口，负责：
+`dreo_branch_manager.py` 是主入口，业务代码在 `dreo_bm/` 包中，负责：
 
 - 终端 UI
 - Git 操作
@@ -432,6 +444,7 @@ git config --local rerere.enabled true
 - 主脚本：`~/.local/share/dreo_branch_manager/dreo_branch_manager.py`
 - 参数脚本：`~/.local/share/dreo_branch_manager/dreo_branch_operate.py`
 - 报告模板：`~/.local/share/dreo_branch_manager/branch_report_templates.py`
+- 业务代码包：`~/.local/share/dreo_branch_manager/dreo_bm/`（更新时整体替换）
 - 元信息：`~/.local/share/dreo_branch_manager/dreo_branch_manager_meta.json`
 
 命令位置：
@@ -451,10 +464,11 @@ git config --local rerere.enabled true
 - `tests/test_branch_report.py`
 - `tests/test_remote_branch_support.py`
 - `tests/test_terminal_input_helpers.py`
+- `tests/test_module_layout.py`（模块结构约束）
 
 当前已验证通过的全量测试数：
 
-- `Ran 64 tests`
+- `Ran 80 tests`
 
 常用测试命令：
 
@@ -497,6 +511,10 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 - 「更新集成分支」不会写入集成层 `[DREO-DESC]`，避免反复覆盖历史
 - 参数模式最后两行输出必须稳定
 - 报告模板代码与主逻辑已经分离，不建议再把大段 HTML 塞回主脚本
+- `dreo_bm` 包内跨模块调用必须写 `ui.select_one(...)` 这种模块限定形式，禁止 `from dreo_bm.ui import select_one`
+  - 原因：`dreo_branch_operate.py` 靠 `mock.patch` 替换交互函数和 `note`，只有模块限定调用才能被补丁覆盖；否则 CI 可能卡在交互输入，或出错时仍报 `DREO_RESULT=SUCCESS`
+  - 测试或参数脚本需要替换函数时，补丁打在 `bm.owner_module(name)` 上；直接 `bm.xxx = ...` 会报错
+  - `tests/test_module_layout.py` 会检查这条约束
 
 ### 9.2 容易出问题的区域
 
@@ -512,7 +530,6 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 
 推荐优先补的方向：
 
-- 报告数据分析进一步拆模块
 - 把 README 与交接文档保持同步
 - 如果新增菜单，同步更新：
   - `README.md`
@@ -533,7 +550,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 
 后续接手时，建议先从：
 
-- `dreo_branch_manager.py`
+- `dreo_bm/`（先看 `app.py` 的菜单，再按菜单进入 `flows/`）
 - `dreo_branch_operate.py`
 - `tests/test_remote_branch_support.py`
 

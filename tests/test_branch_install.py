@@ -90,6 +90,31 @@ class BranchInstallTest(unittest.TestCase):
             self.assertFalse((paths["bin_dir"] / "dreo_branch_operate").exists())
             self.assertNotIn(installer.INSTALL_MARKER, zshrc.read_text(encoding="utf-8"))
 
+    def test_package_is_installed_replaced_and_uninstalled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = self.make_args(root)
+            package = args.source.with_name("dreo_bm")
+            package.mkdir()
+            (package / "__init__.py").write_text("", encoding="utf-8")
+            (package / "app_version.py").write_text('APP_VERSION = "2.0.0"\n', encoding="utf-8")
+            (package / "old_module.py").write_text("", encoding="utf-8")
+
+            installer.install_or_update(args, installer.ACTION_INSTALL)
+            paths = installer.resolve_paths(args)
+            metadata = json.loads(paths["metadata_path"].read_text(encoding="utf-8"))
+            self.assertEqual(metadata["source_version"], "2.0.0")
+            self.assertTrue((paths["target_package"] / "old_module.py").exists())
+
+            (package / "old_module.py").unlink()
+            installer.install_or_update(args, installer.ACTION_UPDATE)
+            self.assertTrue((paths["target_package"] / "app_version.py").exists())
+            self.assertFalse((paths["target_package"] / "old_module.py").exists())
+
+            installer.uninstall(args)
+            self.assertFalse(paths["target_package"].exists())
+            self.assertTrue(package.exists())
+
     def test_activation_command_matches_shell(self) -> None:
         bin_dir = Path("/tmp/demo-bin")
         with mock.patch.dict(os.environ, {"SHELL": "/bin/zsh"}, clear=False):
