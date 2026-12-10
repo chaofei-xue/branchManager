@@ -13,7 +13,23 @@ from dreo_bm import constants, git_ops, ui
 # ─── 分支报告 ────────────────────────────────────────────────────
 
 REPORT_TRACKING_RE = re.compile(r"^\[DREO-MERGE\]\s+(\S+)\s+<-\s+(.+)$")
-REPORT_MERGE_RE = re.compile(r"^Merge branch '(.+?)' into (.+)$")
+REPORT_MERGE_RE = re.compile(r"^Merge (?:remote-tracking )?branch '(.+?)' into (.+)$")
+
+
+def report_parse_merge_subject(subject):
+    """解析 git 默认合并提交标题，返回 (来源分支, 目标分支)；不是合并标题时返回 None。
+
+    开发分支按「远端优先」合并时，标题为 Merge remote-tracking branch '<remote>/<branch>'，
+    这里去掉远端前缀，让报告里的分支名与本地 / 追踪记录一致。
+    """
+    match = REPORT_MERGE_RE.match(subject)
+    if not match:
+        return None
+    source, target = match.groups()
+    remote_prefix = f"{git_ops.get_default_remote()}/"
+    if subject.startswith("Merge remote-tracking branch ") and source.startswith(remote_prefix):
+        source = source[len(remote_prefix):]
+    return source, target
 
 
 def parse_git_iso_datetime(value):
@@ -379,9 +395,9 @@ def collect_report_events():
             })
 
         for commit in report_current_branch_merge_commits(current, start_sha):
-            match = REPORT_MERGE_RE.match(commit['subject'])
-            if match:
-                source, target = match.groups()
+            parsed = report_parse_merge_subject(commit['subject'])
+            if parsed:
+                source, target = parsed
                 if target != current:
                     continue
             else:
@@ -564,10 +580,10 @@ def collect_report_events():
     for commit in report_merge_commits():
         if start_sha and not report_commit_descends_from(start_sha, commit['sha']):
             continue
-        match = REPORT_MERGE_RE.match(commit['subject'])
-        if not match:
+        parsed = report_parse_merge_subject(commit['subject'])
+        if not parsed:
             continue
-        source, target = match.groups()
+        source, target = parsed
         events.append({
             'timestamp': commit['timestamp'],
             'sha': commit['sha'],
