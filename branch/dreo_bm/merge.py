@@ -50,6 +50,35 @@ def _has_merge_conflict(stdout, stderr):
     return 'CONFLICT' in combined or '冲突' in combined or git_ops.get_unmerged_files()
 
 
+def _rerere_resolved_paths(unmerged):
+    """返回确实已被 rerere 自动解决、可以直接 git add 的冲突文件。
+
+    rerere 只处理双方都修改内容的文本冲突；二进制冲突、修改/删除冲突
+    即使没有冲突标记也不能视为已解决，否则会静默丢弃其中一方的改动。
+    """
+    _, enabled, _ = git_ops.run_git('config', '--bool', 'rerere.enabled')
+    if enabled != 'true':
+        return []
+    _, remaining, _ = git_ops.run_git('rerere', 'remaining')
+    remaining = {line.strip() for line in remaining.splitlines() if line.strip()}
+
+    resolved = []
+    for path in unmerged:
+        if path in remaining:
+            continue
+        _, stages, _ = git_ops.run_git('ls-files', '-u', '--', path)
+        stage_ids = {line.split()[2] for line in stages.splitlines() if len(line.split()) >= 3}
+        if not {'2', '3'} <= stage_ids:
+            continue
+        _, numstat, _ = git_ops.run_git('diff', '--numstat', f':2:{path}', f':3:{path}')
+        if not numstat or numstat.startswith('-'):
+            continue
+        if git_ops.has_conflict_markers(path):
+            continue
+        resolved.append(path)
+    return resolved
+
+
 def do_merge(source_branch, action_label="合并", display_branch=None):
     """将 source_branch 合并到当前分支，处理冲突。返回是否成功。"""
     current = git_ops.get_current_branch()
@@ -62,9 +91,8 @@ def do_merge(source_branch, action_label="合并", display_branch=None):
     if _has_merge_conflict(out, err):
         git_ops.run_git('rerere')
 
-        for path in git_ops.get_unmerged_files():
-            if not git_ops.has_conflict_markers(path):
-                git_ops.run_git('add', path)
+        for path in _rerere_resolved_paths(git_ops.get_unmerged_files()):
+            git_ops.run_git('add', path)
 
         still_conflict = git_ops.get_unmerged_files()
         if not still_conflict:

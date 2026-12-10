@@ -191,6 +191,42 @@ class BranchOperateTest(unittest.TestCase):
         )
         self.assertNotEqual(merge_head.returncode, 0)
 
+    def make_conflicting_features(self, path: str, content_a: bytes, content_b: bytes) -> tuple[str, str]:
+        (self.repo / path).write_bytes(b"\x00base\n")
+        git(self.repo, "add", path)
+        git(self.repo, "commit", "-m", f"add {path}")
+        git(self.repo, "push", "origin", "master")
+        branches = []
+        for name, content in (("a", content_a), ("b", content_b)):
+            branch = f"feature_{name}_20260319"
+            git(self.repo, "checkout", "-b", branch, "master")
+            (self.repo / path).write_bytes(content)
+            git(self.repo, "commit", "-am", f"edit {name}")
+            git(self.repo, "push", "-u", "origin", branch)
+            branches.append(branch)
+        git(self.repo, "checkout", "master")
+        return branches[0], branches[1]
+
+    def test_operate_binary_conflict_is_not_auto_resolved(self) -> None:
+        git(self.repo, "config", "rerere.enabled", "true")
+        feature_a, feature_b = self.make_conflicting_features("image.bin", b"\x00A\n", b"\x00B\n")
+
+        result = subprocess.run(
+            [sys.executable, str(OPERATE), "2", "1", "dev", "9.9.9", feature_a, feature_b],
+            cwd=self.repo,
+            text=True,
+            capture_output=True,
+        )
+        output = result.stdout + "\n" + result.stderr
+
+        self.assertNotEqual(result.returncode, 0, msg=output)
+        self.assertNotIn("rerere 自动重用了历史解决方案", output)
+        self.assertIn(f"合并 [{feature_b}] 发生冲突", output)
+        self.assertTrue(result.stdout.strip().endswith("DREO_RESULT=FAILED"))
+        integration = f"dev_9.9.9_{date.today().strftime('%Y%m%d')}"
+        merged_log = git(self.repo, "log", "--format=%s", integration)
+        self.assertNotIn(f"origin/{feature_b}", merged_log)
+
     def test_operate_update_succeeds_when_tracked_branches_were_deleted(self) -> None:
         feature = "feature_deleted_20260319"
         integration = "dev_3.6.0_20260319"
