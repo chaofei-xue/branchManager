@@ -88,7 +88,7 @@ def resolve_script_update_source():
 
 
 def update_script_menu():
-    ui.header("更新脚本", icon=ui.UI['build'])
+    ui.header("更新脚本")
     source = resolve_script_update_source()
     if not source:
         ui.note("未找到脚本源码仓库信息，无法自动更新。请先重新执行安装器。", 'error')
@@ -107,8 +107,9 @@ def update_script_menu():
         ui.note("源码仓库未配置可用远端，无法自动更新。", 'error')
         return False
 
-    ui.note(f"源码仓库: {repo}", 'tip')
-    ui.note(f"更新分支: {branch}", 'tip')
+    ui.section_heading("更新来源")
+    print(f"    {ui.muted('源码仓库:')} {repo}")
+    print(f"    {ui.muted('更新分支:')} {ui.branch_badge(branch)}")
     with ui.LoadingIndicator("正在从脚本仓库拉取最新代码"):
         ok, _, err = run_git_in_repo(repo, 'fetch', remote_name)
         if not ok:

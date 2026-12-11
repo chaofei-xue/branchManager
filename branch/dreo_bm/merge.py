@@ -7,19 +7,18 @@ from dreo_bm import git_ops, markers, ui
 
 def handle_conflict(merging_branch, action_label="合并"):
     """引导用户解决合并冲突，返回是否最终成功"""
-    ui.header("合并冲突处理", icon=ui.UI['conflict'])
+    ui.header("合并冲突处理")
     ui.note(f"{action_label} [{merging_branch}] 时发生冲突。", 'error')
-    print(f"\n  {ui.icon_slot('🛠️', '36')} 请在另一个终端中执行以下步骤：")
+    ui.section_heading("请在另一个终端中执行以下步骤：")
     print("    1. 编辑冲突文件，删除所有 <<<<<<<, =======, >>>>>>> 标记")
     print("    2. git add <已解决的文件>")
     print("    3. 回到此工具，选择「继续合并」")
 
     while True:
-        ui.sep()
-        print(f"  {ui.accent(ui.UI['conflict'] + ' 冲突处理')}")
-        print(f"  {ui.accent(' 1.')} 我已解决所有冲突，继续完成合并")
-        print(f"  {ui.accent(' 2.')} 放弃此次合并（git merge --abort）")
-        choice = ui.read_input("请选择 [1/2]", prefix='> ')
+        ui.section_heading("冲突处理")
+        ui.print_option(1, "我已解决所有冲突，继续完成合并")
+        ui.print_option(2, "放弃此次合并（git merge --abort）", role="warn")
+        choice = ui.read_input("请选择 [1/2]", prefix='❯ ')
 
         if choice == '1':
             _, status, _ = git_ops.run_git('status', '--porcelain')
@@ -93,7 +92,7 @@ def do_merge(source_branch, action_label="合并", display_branch=None):
     """将 source_branch 合并到当前分支，处理冲突。返回是否成功。"""
     current = git_ops.get_current_branch()
     label = display_branch or source_branch
-    print(f"\n  {ui.icon_slot(ui.UI['merge'], '36')} {action_label} [{label}] → [{current}] ...")
+    ui.note(f"{action_label} [{label}] → [{current}] ...", 'info')
     ok, out, err = git_ops.run_git('merge', '--no-ff', source_branch)
     if ok:
         ui.note(f"{action_label}成功: {label}", 'success')
@@ -128,14 +127,16 @@ def _merge_into_integration(int_branch, candidates, action_name="合并",
     """
     sorted_c = git_ops.sort_branches_by_date(candidates, limit=len(candidates))
     total = len(candidates)
-    print(f"\n  {ui.icon_slot(ui.UI['feature_branch'], '36')} 选择要{action_name}到 [{int_branch}] 的开发分支（共 {total} 个，已按时间倒序排序）：")
+    ui.section_heading(f"选择开发分支（{total}）")
+    print(f"    {ui.muted('目标分支')}  {ui.branch_badge(int_branch)}")
+    print(f"    {ui.muted('按时间倒序排列')}")
     display_options = [git_ops.branch_display_name(branch) for branch in sorted_c]
     indices = ui.select_many(display_options)
     if indices is None:
         return False
     selected = [sorted_c[i] for i in indices]
 
-    print(f"\n  {ui.icon_slot(ui.UI['merge'], '36')} 将{action_name}以下分支 → [{int_branch}]：")
+    ui.section_heading(f"将{action_name}以下分支 → [{int_branch}]：")
     ui.print_list([git_ops.branch_display_name(branch) for branch in selected])
     if not ui.confirm(f"确认执行{action_name}？"):
         ui.note("已取消。", 'warn')
@@ -168,10 +169,10 @@ def _merge_into_integration(int_branch, candidates, action_name="合并",
 
     rows = []
     if succeeded:
-        rows.append(('✅', f"成功 ({len(succeeded)}): " + ", ".join(succeeded)))
+        rows.append(('success', f"成功 ({len(succeeded)}): " + ", ".join(succeeded)))
     if failed:
-        rows.append(('❌', f"跳过 ({len(failed)}): " + ", ".join(failed)))
-    rows.append((ui.UI['integration_branch'], f"当前所在集成分支: {git_ops.get_current_branch()}"))
+        rows.append(('error', f"跳过 ({len(failed)}): " + ", ".join(failed)))
+    rows.append(('info', f"当前所在集成分支: {git_ops.get_current_branch()}"))
     ui.summary_block(f"{action_name}结果汇总", rows)
     return {
         'selected': selected,
@@ -182,7 +183,7 @@ def _merge_into_integration(int_branch, candidates, action_name="合并",
 
 
 def checkout_and_update_base(base):
-    print(f"\n  {ui.icon_slot(ui.UI['checkout'], '36')} 切换到 {base}，同步最新代码...")
+    ui.note(f"切换到 {base}，同步最新代码...", 'info')
     if not git_ops.ensure_local_branch(base, checkout=True):
         return False
     if not git_ops.has_remote_branch(base):
@@ -214,7 +215,7 @@ def sync_base_into_integration(int_branch, base, sync_integration=True):
         ui.note(f"[{int_branch}] 已包含最新 {base}，无需同步主干代码。", 'tip')
         return 'skipped'
 
-    print(f"\n  {ui.icon_slot(ui.UI['sync'], '36')} 检测到 {base} 有 {new_commits} 个新提交，同步到 [{int_branch}] ...")
+    ui.note(f"检测到 {base} 有 {new_commits} 个新提交，同步到 [{int_branch}] ...", 'info')
     if do_merge(base, action_label="同步主干代码"):
         return 'success'
     return 'failed'

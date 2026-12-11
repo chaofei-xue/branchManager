@@ -845,6 +845,7 @@ class RemoteBranchSupportTest(unittest.TestCase):
 
         _, output = run_flow(self.repo, bm.show_status, [])
 
+        self.assertNotIn("分支描述:", output)
         self.assertIn("开发分支: 2（本地：1，远端：1）", output)
         self.assertIn("集成分支: 2（本地：1，远端：1）", output)
 
@@ -857,6 +858,7 @@ class RemoteBranchSupportTest(unittest.TestCase):
         (self.repo / "status-a.txt").write_text("a\n", encoding="utf-8")
         git(self.repo, "add", "status-a.txt")
         git(self.repo, "commit", "-m", "status feature a")
+        git(self.repo, "commit", "--allow-empty", "-m", f"{bm.DESC_TAG}开发分支说明")
 
         git(self.repo, "checkout", "master")
         git(self.repo, "checkout", "-b", feature_b)
@@ -868,6 +870,7 @@ class RemoteBranchSupportTest(unittest.TestCase):
         git(self.repo, "checkout", "-b", integration)
         git(self.repo, "merge", "--no-ff", feature_a, "-m", f"Merge branch '{feature_a}' into {integration}")
         git(self.repo, "merge", "--no-ff", feature_b, "-m", f"Merge branch '{feature_b}' into {integration}")
+        git(self.repo, "commit", "--allow-empty", "-m", f"{bm.DESC_TAG}集成分支说明")
         git(
             self.repo,
             "commit",
@@ -880,6 +883,7 @@ class RemoteBranchSupportTest(unittest.TestCase):
         with mock.patch.object(bm.owner_module("run_git"), "run_git", wraps=bm.run_git) as feature_run_git:
             _, feature_output = run_flow(self.repo, bm.show_status, [])
         self.assertIn(f"已被以下集成分支集成: {integration}", feature_output)
+        self.assertIn("分支描述: 开发分支说明", feature_output)
         feature_log_calls = [
             call for call in feature_run_git.call_args_list
             if call.args[:4] == (
@@ -891,6 +895,7 @@ class RemoteBranchSupportTest(unittest.TestCase):
         git(self.repo, "checkout", integration)
         with mock.patch.object(bm.owner_module("run_git"), "run_git", wraps=bm.run_git) as integration_run_git:
             _, integration_output = run_flow(self.repo, bm.show_status, [])
+        self.assertIn("分支描述: 集成分支说明", integration_output)
         self.assertIn(
             f"当前集成的开发分支: {feature_a}、{feature_b}",
             integration_output,

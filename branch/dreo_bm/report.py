@@ -735,10 +735,11 @@ def generate_branch_report(output_path=None):
 
 
 def generate_branch_report_menu():
-    ui.header("生成分支处理报告", icon=ui.UI['report'])
+    ui.header("生成分支处理报告")
     ui.note("将根据当前仓库的提交历史、merge 记录和追踪提交生成报告。", 'info')
     html_output = generate_branch_report(Path.cwd() / 'branch_merge_report.html')
     md_output = generate_branch_report(Path.cwd() / 'branch_merge_report.md')
+    ui.section_heading("报告文件")
     ui.note(f"HTML 报告已生成: {ui.terminal_link(html_output)}", 'success')
     ui.note(f"Markdown 报告已生成: {ui.terminal_link(md_output)}", 'success')
     ui.note("HTML 报告包含可视化时间线和分支流转图，建议优先查看。", 'tip')

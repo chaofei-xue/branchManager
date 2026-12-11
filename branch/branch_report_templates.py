@@ -400,7 +400,7 @@ def render_html_report(
       margin: 32px auto 56px;
     }}
     .hero {{
-      background: linear-gradient(135deg, #0f172a, #1d4ed8);
+      background: linear-gradient(120deg, #17252e, #124345);
       color: #fff;
       border-radius: 24px;
       padding: 28px 32px;
@@ -436,6 +436,12 @@ def render_html_report(
       font-weight: 700;
       word-break: break-all;
     }}
+    .meta-card {{ background: transparent; color: #fff; box-shadow: none; border-color: #ffffff40; }}
+    .meta-card .label {{ color: #cbd5e1; }}
+    .meta-card .value {{ font-size: 16px; }}
+    .panel, .timeline-body {{ min-width: 0; overflow-wrap: anywhere; }}
+    .branch-chip {{ max-width: 100%; overflow-wrap: anywhere; }}
+    .tracking-wrap {{ overflow-x: auto; }}
     .sections {{
       display: grid;
       gap: 22px;
@@ -462,10 +468,6 @@ def render_html_report(
       background: #eaf1ff;
       color: #1d4ed8;
       font-weight: 600;
-    }}
-    .branch-chip::before {{
-      content: "🌿";
-      font-size: 14px;
     }}
     .timeline {{
       position: relative;
@@ -655,7 +657,7 @@ def render_html_report(
 
       <article class="panel">
         <h2>追踪提交</h2>
-        {build_tracking_section_html(tracking_commits)}
+        <div class="tracking-wrap">{build_tracking_section_html(tracking_commits)}</div>
       </article>
     </section>
   </main>

@@ -475,18 +475,14 @@ def print_summary(paths: dict[str, Path], launchers: list[Path], updated_files: 
 
     print()
     note("当前脚本无法直接改写父终端环境；若要让当前终端立即生效，请执行：")
-    print(f"  - {activation_command(paths['bin_dir'])}")
+    print(f"    {activation_command(paths['bin_dir'])}")
     print()
     note("或者执行以下任一操作后再试：")
     print("  - 重新打开一个终端窗口")
     print("  - 执行: source ~/.zshrc")
     print("  - 执行: source ~/.bashrc")
     print()
-    note("安装完成后，可在任意 Git 仓库目录中直接运行：")
-    print("  - dreo_branch_manager")
-    print("  - branch")
-    print("  - dbm")
-    print("  - dreo_branch_operate")
+    note("进入任意 Git 仓库后，运行 dbm 打开主菜单。")
 
 
 def print_update_summary(paths: dict[str, Path], launchers: list[Path], updated_files: list[Path]) -> None:
@@ -504,7 +500,7 @@ def print_update_summary(paths: dict[str, Path], launchers: list[Path], updated_
             print(f"  - {path}")
     print()
     note("若希望当前终端立即生效，请执行：")
-    print(f"  - {activation_command(paths['bin_dir'])}")
+    print(f"    {activation_command(paths['bin_dir'])}")
 
 
 def print_uninstall_summary(
@@ -615,13 +611,16 @@ def uninstall(args: argparse.Namespace) -> None:
 
 def prompt_action() -> str:
     print()
-    print("Dreo 分支管理工具安装器")
-    print("1. 安装   （将当前目录下的 dreo_branch_manager.py 安装到系统）")
-    print("2. 更新   （更新已安装的 dreo_branch_manager.py 文件）")
-    print("3. 卸载   （完全卸载已安装文件与配置，不删除当前目录源码）")
-    print("0. 退出")
+    print("  DREO  /  分支管理工具安装器")
+    print()
+    print("    [1]  安装到本机")
+    print("    [2]  更新已安装的脚本")
+    print("    [3]  卸载本机安装文件与配置")
+    print("         保留当前目录中的源码")
+    print()
+    print("    [0]  退出")
     while True:
-        choice = input("\n请选择操作 [0-3]: ").strip()
+        choice = input("\n  输入操作编号 [0-3]\n  ❯ ").strip()
         mapping = {
             "1": ACTION_INSTALL,
             "2": ACTION_UPDATE,

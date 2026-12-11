@@ -30,33 +30,6 @@ atexit.register(_restore_tty)
 USE_COLOR = sys.stdout.isatty() and os.environ.get('TERM', '') != 'dumb'
 PAGE_SIZE = 20
 
-UI = {
-    'app': '🌿',
-    'section': '🧭',
-    'menu': '📚',
-    'current_branch': '📍',
-    'feature_branch': '🌱',
-    'integration_branch': '🧩',
-    'create_feature': '🌱',
-    'create_integration': '🧩',
-    'sync': '🔄',
-    'merge': '🔀',
-    'release': '🚀',
-    'delete': '🧹',
-    'conflict': '🚧',
-    'type': '🔖',
-    'select': '🎯',
-    'status': '📊',
-    'records': '📋',
-    'report': '📝',
-    'pinned': '📌',
-    'build': '🏗️',
-    'checkout': '🔄',
-    'skip': '⏭️',
-    'back': '↩️',
-    'interrupt': '🛑',
-}
-
 _ANSI_RE = re.compile(r'\033\[[0-9;]*m')
 
 
@@ -66,17 +39,44 @@ def paint(text, *codes):
     return f"\033[{';'.join(codes)}m{text}\033[0m"
 
 
+# 深色 / 浅色终端的前景色，以及仅支持基本 ANSI 色的回退样式。
+_THEME = {
+    'mint': ('5EEAD4', '0F766E', '36'),
+    'number': ('93C5FD', '1D4ED8', '34'),
+    'muted': ('94A3B8', '475569', '2'),
+    'rule': ('475569', '94A3B8', '2'),
+    'warn': ('FBBF24', '92400E', '33'),
+    'error': ('FDA4AF', '9F1239', '31'),
+    'success': ('86EFAC', '166534', '32'),
+}
+
+
+def _light_background():
+    """根据 COLORFGBG 判断终端背景是否为浅色；无法判断时返回 None。"""
+    background = os.environ.get('COLORFGBG', '').split(';')[-1]
+    if not background.isdigit():
+        return None
+    # 16 色中 7/15 为白色系；256 色中 231 为纯白，245-255 为浅灰。
+    value = int(background)
+    return value in (7, 15, 231) or 245 <= value <= 255
+
+
+def tone(text, role, bold=False):
+    dark, light, code = _THEME[role]
+    background_light = _light_background()
+    # 背景未知时用基本 ANSI 色，由终端主题决定实际颜色，避免在浅色背景上用深色主题配色。
+    if background_light is not None and os.environ.get('COLORTERM', '').lower() in ('truecolor', '24bit'):
+        rgb = light if background_light else dark
+        code = '38;2;' + ';'.join(str(value) for value in bytes.fromhex(rgb))
+    return paint(text, '1', code) if bold else paint(text, code)
+
+
 def accent(text):
-    return paint(text, '1', '36')
+    return tone(text, 'mint', bold=True)
 
 
 def muted(text):
-    return paint(text, '2')
-
-
-def icon_slot(icon, color='36', width=2):
-    padding = ' ' * max(0, width - display_width(icon))
-    return f"{paint(icon, color)}{padding}"
+    return tone(text, 'muted')
 
 
 def terminal_link(path, label=None):
@@ -92,21 +92,27 @@ def terminal_link(path, label=None):
     return paint(hyperlink, '4', '34')
 
 
-def note(message, level='info'):
+def _status_line(message, level):
     styles = {
-        'info': ('🔹', '36'),
-        'success': ('✅', '32'),
-        'warn': ('🚧', '33'),
-        'error': ('🚫', '31'),
-        'tip': ('💡', '35'),
+        'info': ('· 信息', 'number'),
+        'success': ('✓ 完成', 'success'),
+        'warn': ('! 注意', 'warn'),
+        'error': ('× 错误', 'error'),
+        'tip': ('› 提示', 'muted'),
     }
-    icon, color = styles.get(level, styles['info'])
-    print(f"  {icon_slot(icon, color)} {message}")
+    if level not in styles:
+        raise ValueError(f"未知的提示级别: {level!r}，可选 {', '.join(styles)}")
+    icon, color = styles[level]
+    return f"  {tone(icon, color)}  {message}"
+
+
+def note(message, level='info'):
+    print(_status_line(message, level))
 
 
 def print_list(items, icon='•'):
     for item in items:
-        print(f"    {icon} {item}")
+        print(f"    {muted(icon)} {style_branch_label(item)}")
 
 
 class LoadingIndicator:
@@ -117,14 +123,14 @@ class LoadingIndicator:
         self.enabled = sys.stdout.isatty()
         self._stop = threading.Event()
         self._thread = None
-        self._width = 0
+        self._line = ''
 
     def _render(self):
         index = 0
         while not self._stop.is_set():
-            line = f"  {self.frames[index % len(self.frames)]} {self.message}"
-            self._width = max(self._width, display_width(line))
-            print(f"\r{line}", end='', flush=True)
+            line = f"  {tone(self.frames[index % len(self.frames)], 'mint')} {self.message}"
+            _replace_terminal_line(self._line, line)
+            self._line = line
             index += 1
             if self._stop.wait(self.interval):
                 break
@@ -134,7 +140,7 @@ class LoadingIndicator:
             self._thread = threading.Thread(target=self._render, daemon=True)
             self._thread.start()
         else:
-            print(f"  {icon_slot(UI['sync'], '36')} {self.message}...")
+            note(self.message + "...")
         return self
 
     def __exit__(self, exc_type, exc, tb):
@@ -142,43 +148,78 @@ class LoadingIndicator:
             self._stop.set()
             if self._thread:
                 self._thread.join(timeout=0.3)
-            clear = ' ' * max(self._width, display_width(self.message) + 4)
-            print(f"\r{clear}\r", end='', flush=True)
+            _replace_terminal_line(self._line, "")
         return False
 
 
 def summary_block(title, rows):
-    print()
-    sep()
-    print(f"  {accent(UI['status'] + ' ' + title)}")
-    for icon, text in rows:
-        print(f"  {icon} {text}")
+    section_heading(title)
+    for level, text in rows:
+        print(_status_line(text, level))
 
 
 def branch_badge(branch):
-    return paint(branch, '1', '37')
+    return accent(branch)
+
+
+def _char_width(char):
+    if char == '\t':
+        return 4
+    # 控制符、组合符、变体选择符、ZWJ 等格式字符不占列宽。
+    if unicodedata.category(char) in ('Cc', 'Mn', 'Me', 'Cf'):
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in ('W', 'F') else 1
+
+
+def _glyph_widths(text):
+    """按终端显示的字形返回列宽：ZWJ 连接的字符、零宽字符和肤色修饰符并入前一个字形。"""
+    widths = []
+    joined = False
+    for char in _ANSI_RE.sub('', text):
+        width = _char_width(char)
+        if widths and (joined or width == 0 or '\U0001F3FB' <= char <= '\U0001F3FF'):
+            if char == '️':
+                widths[-1] = 2  # VS16：按 emoji 样式显示，占两列
+        else:
+            widths.append(width)
+        joined = char == '‍'
+    return widths
 
 
 def display_width(text):
-    text = _ANSI_RE.sub('', text)
-    width = 0
-    for char in text:
-        if char == '\n':
-            width = 0
-            continue
-        if char == '\t':
-            width += 4
-            continue
-        if unicodedata.combining(char):
-            continue
-        width += 2 if unicodedata.east_asian_width(char) in ('W', 'F') else 1
-    return width
+    return sum(_glyph_widths(text.rsplit('\n', 1)[-1]))
 
 
 def wrapped_line_count(text):
-    columns = max(shutil.get_terminal_size(fallback=(80, 24)).columns, 20)
-    width = max(display_width(text), 1)
-    return max((width - 1) // columns + 1, 1)
+    columns = max(shutil.get_terminal_size(fallback=(80, 24)).columns, 1)
+    rows, used = 1, 0
+    for width in _glyph_widths(text):
+        if width and used + width > columns:
+            rows += 1
+            used = 0
+        used += width
+    return rows
+
+
+def _replace_terminal_line(previous_line, line):
+    up = wrapped_line_count(previous_line) - 1
+    sys.stdout.write("\r")
+    if up:
+        sys.stdout.write(f"\033[{up}A")
+    sys.stdout.write(f"\033[J{line}")
+    sys.stdout.flush()
+
+
+def _raw_input_renderer(prefix, chars):
+    previous_line = ''
+
+    def render():
+        nonlocal previous_line
+        line = f"  {prefix}{''.join(chars)}"
+        _replace_terminal_line(previous_line, line)
+        previous_line = line
+
+    return render
 
 
 def clear_screen():
@@ -187,9 +228,10 @@ def clear_screen():
         sys.stdout.flush()
 
 
-def read_input(prompt, prefix='> ', redraw=False, echo_label=None):
+def read_input(prompt, prefix='❯ ', redraw=False, echo_label=None):
+    prefix = accent(prefix) if prefix == '❯ ' else prefix
     if prompt:
-        print(f"\n  {prompt}")
+        print(f"\n  {prompt if prefix else muted(prompt)}")
     raw = input(f"  {prefix}")
     value = raw.strip()
     if sys.stdin.isatty() and sys.stdout.isatty():
@@ -252,8 +294,12 @@ def _drain_crlf_newline(fd):
         _stdin_pushback.extend(nxt)
 
 
-def read_text_input(prompt, prefix='> '):
-    print(f"\n  {prompt}")
+def read_text_input(prompt, prefix='❯ '):
+    prefix = accent(prefix) if prefix == '❯ ' else prefix
+    label, _, help_text = prompt.partition("（")
+    print(f"\n  {paint(label, '1')}")
+    if help_text:
+        print(f"    {muted(help_text.rstrip('）'))}")
     if not (sys.stdin.isatty() and sys.stdout.isatty() and termios and tty):
         return input(f"  {prefix}").strip()
 
@@ -262,10 +308,7 @@ def read_text_input(prompt, prefix='> '):
     decoder = codecs.getincrementaldecoder('utf-8')()
     chars = []
 
-    def render():
-        sys.stdout.write("\r\033[2K")
-        sys.stdout.write(f"  {prefix}{''.join(chars)}")
-        sys.stdout.flush()
+    render = _raw_input_renderer(prefix, chars)
 
     try:
         tty.setraw(fd)
@@ -293,15 +336,16 @@ def read_text_input(prompt, prefix='> '):
             if text:
                 chars.append(text)
                 render()
-        sys.stdout.write("\n")
-        sys.stdout.flush()
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+        sys.stdout.write("\r\n")
+        sys.stdout.flush()
 
     return ''.join(chars).strip()
 
 
-def read_menu_input(prompt="", prefix='> '):
+def read_menu_input(prompt="", prefix='❯ '):
+    prefix = accent(prefix) if prefix == '❯ ' else prefix
     if prompt:
         print(f"\n  {prompt}")
     if not (sys.stdin.isatty() and sys.stdout.isatty() and termios and tty):
@@ -314,10 +358,7 @@ def read_menu_input(prompt="", prefix='> '):
     decoder = codecs.getincrementaldecoder('utf-8')()
     chars = []
 
-    def render():
-        sys.stdout.write("\r\033[2K")
-        sys.stdout.write(f"  {prefix}{''.join(chars)}")
-        sys.stdout.flush()
+    render = _raw_input_renderer(prefix, chars)
 
     try:
         tty.setraw(fd)
@@ -329,8 +370,6 @@ def read_menu_input(prompt="", prefix='> '):
             if chunk in (b'\r', b'\n'):
                 if chunk == b'\r':
                     _drain_crlf_newline(fd)
-                sys.stdout.write("\n")
-                sys.stdout.flush()
                 return ''.join(chars).strip()
             if chunk == b'\x03':
                 raise KeyboardInterrupt
@@ -347,7 +386,7 @@ def read_menu_input(prompt="", prefix='> '):
                         ready2, _, _ = _select.select([fd], [], [], 0.05)
                         if ready2 or _stdin_pushback:
                             code = _stdin_read(fd, 1)
-                            sys.stdout.write("\r\033[2K\n")
+                            sys.stdout.write("\r\033[2K")
                             sys.stdout.flush()
                             if code == b'A':
                                 return '__UP__'
@@ -363,24 +402,97 @@ def read_menu_input(prompt="", prefix='> '):
                 render()
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+        sys.stdout.write("\r\n")
+        sys.stdout.flush()
 
     return ''.join(chars).strip()
 
 
 # ─── 终端 UI 工具 ─────────────────────────────────────────────────
 
+def content_width():
+    return max(0, min(72, shutil.get_terminal_size(fallback=(80, 24)).columns - 3))
+
+
 def sep(char='─', width=72):
-    print(muted(char * width))
+    print("  " + tone(char * min(width, content_width()), 'rule'))
 
 
-def header(title, icon=None, subtitle=None):
-    icon = icon or UI['section']
+def paired_line(left, right):
+    gap = content_width() - display_width(left) - display_width(right)
+    if gap >= 3:
+        print(f"  {left}{' ' * gap}{right}")
+    else:
+        print(f"  {left}\n  {right}")
+
+
+def masthead(detail):
+    paired_line(paint('DREO  /  分支管理', '1'), muted(detail))
+    sep('━')
+
+
+def header(title, subtitle=None):
     print()
-    print(f"  {accent(f'{icon}  {title}')}")
+    paired_line(accent(title), muted('DREO  /  分支管理'))
     sep('━')
     if subtitle:
-        print(f"  {subtitle}")
-        sep()
+        print(f"  {muted(subtitle)}")
+
+
+def section_heading(title):
+    rule = '─' * max(0, content_width() - display_width(title) - 2)
+    suffix = "  " + tone(rule, "rule") if rule else ""
+    print(f"\n  {paint(title, '1')}{suffix}")
+
+
+def style_branch_label(label):
+    # Git 分支名不能含空格或左方括号；位置说明只显示在行尾。
+    name, sep, location = label.rpartition(' [')
+    if sep and location.endswith(']'):
+        return name + ' ' + muted('[' + location)
+    return label
+
+
+def print_route(source, target):
+    section_heading("操作对象")
+    print(f"    {muted('来源')}  {source}")
+    print(f"    {muted('目标')}  {branch_badge(target)}")
+
+
+def print_option(number, label, role='number', digits=1):
+    key = f"[{number}]".ljust(digits + 2)
+    print(f"    {tone(key, role, bold=True)}  {style_branch_label(label)}")
+
+
+def print_menu(heading, items, back_label):
+    """打印菜单。items: [(label, fn) 或 (label, fn, options), ...]，样式由菜单项自带的 options 决定：
+
+    - group: 在该项之前显示的分组标题
+    - warn: 编号用警示色（危险操作）
+    - warn_label: 名称也用警示色
+    - note: 在该项下方显示的说明
+    """
+    section_heading(heading)
+    for number, item in enumerate(items, 1):
+        label = item[0]
+        options = item[2] if len(item) > 2 else {}
+        if options.get('group'):
+            print(f"\n    {muted(options['group'])}")
+        name, _, detail = label.partition('（')
+        row = tone(name, 'warn') if options.get('warn_label') else name
+        if detail:
+            detail = muted(detail.rstrip('）'))
+            spacing = max(2, 22 - display_width(name))
+            if 7 + display_width(name) + spacing + display_width(detail) <= content_width():
+                row += ' ' * spacing + detail
+            else:
+                row += '\n         ' + detail
+        print_option(number, row, 'warn' if options.get('warn') else 'number')
+        if options.get('note'):
+            print(f"         {muted(options['note'])}")
+    print()
+    sep()
+    paired_line(f"  {muted('[0]')}  {back_label}", muted('输入编号后按回车'))
 
 
 def page_window(options, page, page_size=PAGE_SIZE):
@@ -401,12 +513,12 @@ def select_one(options, prompt="请选择"):
     while True:
         page, total_pages, start, end, window = page_window(options, page)
         for i, opt in enumerate(window, start + 1):
-            print(f"  {accent(f'{i:>2}.')} {opt}")
-        print(f"  {muted(' 0.')} 返回上一级")
+            print_option(i, opt, digits=len(str(len(options))))
+        print_option(0, "返回上一级", role="muted", digits=len(str(len(options))))
         if len(options) > PAGE_SIZE:
-            print(f"  {muted(f' 当前第 {page + 1}/{total_pages} 页，方向键上/下翻页；输入编号后回车确认')}")
+            print(f"  {muted(f'当前第 {page + 1}/{total_pages} 页，方向键上/下翻页；输入编号后回车确认')}")
 
-        raw = read_menu_input(f"{prompt} [0-{len(options)}]", prefix='> ') if len(options) > PAGE_SIZE else read_input(f"{prompt} [0-{len(options)}]", prefix='> ')
+        raw = read_menu_input(f"{prompt} [0-{len(options)}]", prefix='❯ ') if len(options) > PAGE_SIZE else read_input(f"{prompt} [0-{len(options)}]", prefix='❯ ')
         if raw == '0':
             return None
         if raw == '__DOWN__':
@@ -435,12 +547,12 @@ def select_many(options, prompt="请选择（多个用逗号分隔，all=全选�
     while True:
         page, total_pages, start, end, window = page_window(options, page)
         for i, opt in enumerate(window, start + 1):
-            print(f"  {accent(f'{i:>2}.')} {opt}")
-        print(f"\n  {icon_slot(UI['menu'], '36')} {prompt}")
+            print_option(i, opt, digits=len(str(len(options))))
+        print(f"\n  {muted(prompt)}")
         if len(options) > PAGE_SIZE:
-            print(f"  {muted(f' 当前第 {page + 1}/{total_pages} 页，方向键上/下翻页；输入编号后回车确认（多个用逗号分隔）')}")
+            print(f"  {muted(f'当前第 {page + 1}/{total_pages} 页，方向键上/下翻页；输入编号后回车确认（多个用逗号分隔）')}")
 
-        raw = read_menu_input("", prefix='> ') if len(options) > PAGE_SIZE else read_input("", prefix='> ')
+        raw = read_menu_input("", prefix='❯ ') if len(options) > PAGE_SIZE else read_input("", prefix='❯ ')
         if raw == '0':
             return None
         if raw.lower() == 'all':
@@ -474,7 +586,7 @@ def select_many(options, prompt="请选择（多个用逗号分隔，all=全选�
 
 def confirm(prompt):
     while True:
-        answer = read_input(f"{prompt} (y/n)", prefix='> ').strip().lower()
+        answer = read_input(f"{prompt} {muted('(y/n)')}", prefix='❯ ').strip().lower()
         if answer in ('y', 'n'):
             return answer == 'y'
         note("请输入 y 或 n。", 'warn')

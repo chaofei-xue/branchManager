@@ -6,7 +6,7 @@ from dreo_bm import constants, git_ops, markers, merge, ui
 # ─── 功能 1：创建开发分支 ─────────────────────────────────────────
 
 def create_feature_branch():
-    ui.header("创建开发分支", icon=ui.UI['create_feature'])
+    ui.header("创建开发分支")
     git_ops.refresh_remote_refs()
 
     master_branch = git_ops.get_master_branch()
@@ -17,7 +17,7 @@ def create_feature_branch():
 
     base = master_branch
     if current_branch != master_branch:
-        print(f"  {ui.icon_slot(ui.UI['type'], '36')} 请选择分支基线：")
+        ui.section_heading("请选择分支基线：")
         base_idx = ui.select_one([
             f'{master_branch}  — 推荐',
             f'{current_branch}  — 不建议',
@@ -35,7 +35,7 @@ def create_feature_branch():
         ui.note(f"当前分支就是 [{master_branch}]，将直接基于它创建。", 'tip')
 
     # 选择分支类型
-    print(f"  {ui.icon_slot(ui.UI['type'], '36')} 请选择分支类型：")
+    ui.section_heading("请选择分支类型：")
     type_idx = ui.select_one(['feature  — 新功能开发', 'bugfix   — 缺陷修复'], "分支类型")
     if type_idx is None:
         return False
@@ -46,7 +46,7 @@ def create_feature_branch():
     while True:
         name = ui.read_text_input(
             f"分支名称（最终: {branch_type}_<名称>_{date_suffix}，直接回车返回）",
-            prefix='> ',
+            prefix='❯ ',
         )
         if not name:
             return False
@@ -62,7 +62,7 @@ def create_feature_branch():
     while True:
         description = ui.read_text_input(
             "版本描述（用于标记此分支用途，如：登录开发）",
-            prefix='> ',
+            prefix='❯ ',
         )
         if description:
             break

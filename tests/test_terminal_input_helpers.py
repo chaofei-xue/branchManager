@@ -17,6 +17,7 @@ CODE_ROOT = ROOT / "branch" if (ROOT / "branch").exists() else ROOT
 sys.path.insert(0, str(CODE_ROOT))
 
 import dreo_branch_manager as bm
+from dreo_bm import ui
 
 
 class FakeTTYIn:
@@ -42,10 +43,59 @@ class TerminalInputHelpersTest(unittest.TestCase):
         self.assertEqual(bm.display_width("\033[4;34mtest\033[0m"), 4)
         self.assertEqual(bm.display_width("\033[32m中文\033[0m"), 4)
 
+    def test_display_width_treats_emoji_sequences_as_one_glyph(self) -> None:
+        self.assertEqual(bm.display_width("👩‍💻"), 2)
+        self.assertEqual(bm.display_width("👍🏽"), 2)
+        self.assertEqual(bm.display_width("❤️"), 2)
+        self.assertEqual(bm.display_width("é"), 1)
+
+    def test_emoji_sequence_at_line_edge_does_not_rewind_extra_row(self) -> None:
+        output = FakeTTYOut()
+        with mock.patch.object(sys, "stdout", output), \
+             mock.patch("dreo_bm.ui.shutil.get_terminal_size", return_value=mock.Mock(columns=20)):
+            ui._replace_terminal_line("  ❯ " + "a" * 12 + "👩‍💻", "x")
+        self.assertEqual(output.getvalue(), "\r\033[Jx")
+
+    def test_status_line_rejects_unknown_level(self) -> None:
+        with self.assertRaises(ValueError):
+            ui.summary_block("汇总", [("❌", "失败")])
+
+    def test_truecolor_theme_follows_known_background(self) -> None:
+        cases = {
+            "0;15": "\033[38;2;15;118;110mb\033[0m",
+            "0;255": "\033[38;2;15;118;110mb\033[0m",
+            "15;0": "\033[38;2;94;234;212mb\033[0m",
+            "": "\033[36mb\033[0m",
+        }
+        for colorfgbg, expected in cases.items():
+            with self.subTest(colorfgbg=colorfgbg), \
+                 mock.patch.object(ui, "USE_COLOR", True), \
+                 mock.patch.dict("os.environ", {"COLORTERM": "truecolor", "COLORFGBG": colorfgbg}):
+                self.assertEqual(ui.tone("b", "mint"), expected)
+
     def test_wrapped_line_count_expands_for_wide_characters(self) -> None:
         with mock.patch("dreo_bm.ui.shutil.get_terminal_size", return_value=mock.Mock(columns=20)):
             self.assertEqual(bm.wrapped_line_count("  > test"), 1)
             self.assertEqual(bm.wrapped_line_count("  > 中文中文中文中文中文"), 2)
+
+    def test_raw_readers_return_cursor_to_left_margin(self) -> None:
+        for reader in (bm.read_text_input, bm.read_menu_input):
+            with self.subTest(reader=reader.__name__):
+                output = FakeTTYOut()
+                with mock.patch.object(sys, "stdin", FakeTTYIn()), mock.patch.object(sys, "stdout", output), \
+                     mock.patch("dreo_bm.ui.termios.tcgetattr", return_value=[]), \
+                     mock.patch("dreo_bm.ui.termios.tcsetattr"), mock.patch("dreo_bm.ui.tty.setraw"), \
+                     mock.patch("dreo_bm.ui.os.read", side_effect=[b"x", b"\n"]):
+                    self.assertEqual(reader(""), "x")
+                    bm.note("下一步")
+                self.assertIn("\r\n  ", output.getvalue())
+
+    def test_wrapped_wide_input_rewinds_before_redraw(self) -> None:
+        output = FakeTTYOut()
+        with mock.patch.object(sys, "stdout", output), \
+             mock.patch("dreo_bm.ui.shutil.get_terminal_size", return_value=mock.Mock(columns=6)):
+            bm._replace_terminal_line("12345中中中", "12345")
+        self.assertEqual(output.getvalue(), "\r\033[1A\033[J12345")
 
     def test_read_menu_input_recognizes_arrow_up(self) -> None:
         fake_in = FakeTTYIn()

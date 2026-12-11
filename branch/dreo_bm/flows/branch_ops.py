@@ -57,9 +57,9 @@ def delete_named_branches(branches, include_remote=False):
         if unmerged:
             target = base or '主干'
             ui.note(f"[{branch}] 有未合入 {target} 的提交（{', '.join(unmerged)}），无法安全删除。", 'warn')
-            if not ui.confirm(f"强制删除 [{branch}]？（未合入 {target} 的提交将丢失）"):
+            if not ui.confirm(ui.tone(f"强制删除 [{branch}]？（未合入 {target} 的提交将丢失）", "error", bold=True)):
                 failed.append(branch)
-                print(f"  {ui.icon_slot(ui.UI['skip'], '33')} 已跳过: {branch}")
+                ui.note(f"已跳过: {branch}", 'warn')
                 continue
 
         local_deleted = False
@@ -102,16 +102,16 @@ def delete_named_branches(branches, include_remote=False):
 
     rows = []
     if succeeded:
-        rows.append(('✅', f"已删除 ({len(succeeded)}): " + ", ".join(succeeded)))
+        rows.append(('success', f"已删除 ({len(succeeded)}): " + ", ".join(succeeded)))
     if failed:
-        rows.append(('❌', f"跳过   ({len(failed)}): " + ", ".join(failed)))
+        rows.append(('error', f"跳过   ({len(failed)}): " + ", ".join(failed)))
     ui.summary_block("删除结果汇总", rows)
     return {'succeeded': succeeded, 'failed': failed}
 
 
 def delete_branches(include_remote=False):
     mode = "本地 + 云端" if include_remote else "仅本地"
-    ui.header(f"删除分支（{mode}）", icon=ui.UI['delete'])
+    ui.header(f"删除分支（{mode}）")
     # 合入检查与远端删除都依赖远端引用，先刷新，避免按过期信息误删或误报失败
     if not git_ops.refresh_remote_refs() and include_remote and git_ops.has_default_remote():
         if not ui.confirm("远端信息刷新失败，是否按本地缓存的远端信息继续删除？"):
@@ -153,7 +153,7 @@ def delete_branches(include_remote=False):
                 display_options.append(f"{group_name}｜{git_ops.format_branch_with_sets(b, local_branches, remote_branches)}")
 
     ui.note(f"当前分支 [{current}] 和 [{base}] 受保护，不在列表中。", 'tip')
-    print(f"  {ui.icon_slot(ui.UI['delete'], '36')} 选择要删除的分支：")
+    ui.section_heading("选择要删除的分支：")
     selected_indices = ui.select_many(
         display_options,
         "多个用逗号分隔；all=全选；0=返回；长列表可用方向键上/下翻页",
@@ -162,10 +162,10 @@ def delete_branches(include_remote=False):
         return False
     selected = [ordered[i] for i in selected_indices]
 
-    print(f"\n  {ui.icon_slot(ui.UI['records'], '36')} 将删除以下 {len(selected)} 个分支：")
+    ui.section_heading(f"将删除以下 {len(selected)} 个分支：")
     ui.print_list([git_ops.format_branch_with_sets(branch, local_branches, remote_branches) for branch in selected])
     ui.note("此操作不可恢复，请确认分支代码已合并或不再需要。", 'warn')
-    if not ui.confirm("确认删除？"):
+    if not ui.confirm(ui.tone("确认删除？", "error", bold=True)):
         ui.note("已取消。", 'warn')
         return False
 
@@ -175,7 +175,7 @@ def delete_branches(include_remote=False):
 # ─── 功能 6：合并 master 到当前分支 ──────────────────────────────
 
 def merge_master_to_current(skip_confirm=False):
-    ui.header("合并 master 到当前分支", icon=ui.UI['sync'])
+    ui.header("合并 master 到当前分支")
     git_ops.refresh_remote_refs()
 
     current = git_ops.get_current_branch()
@@ -188,7 +188,7 @@ def merge_master_to_current(skip_confirm=False):
         ui.note(f"当前已在 [{base}]，无需执行此操作。", 'tip')
         return False
 
-    print(f"\n  {ui.icon_slot(ui.UI['merge'], '36')} 操作：[{base}] → [{current}]")
+    ui.print_route(base, current)
     if not skip_confirm and not ui.confirm("确认执行？"):
         ui.note("已取消。", 'warn')
         return False
@@ -209,7 +209,7 @@ def merge_master_to_current(skip_confirm=False):
         ui.note(f"[{current}] 已包含最新 {base}，无需合并。", 'tip')
         return True
 
-    print(f"\n  {ui.icon_slot(ui.UI['sync'], '36')} 检测到 {base} 有 {new_commits} 个新提交，将合并到 [{current}] ...")
+    ui.note(f"检测到 {base} 有 {new_commits} 个新提交，将合并到 [{current}] ...", 'info')
     if merge.do_merge(base, action_label="合并主干代码"):
         git_ops.offer_push_branch(
             current,
@@ -250,7 +250,7 @@ def prompt_merge_master_for_behind_feature_branch():
 # ─── 功能 7：拉取远端分支到本地 ──────────────────────────────────
 
 def pull_remote_branch_to_local():
-    ui.header("拉取远端分支到本地", icon='📥')
+    ui.header("拉取远端分支到本地")
     git_ops.refresh_remote_refs()
 
     remote_branches = git_ops.get_remote_branches()
@@ -265,14 +265,14 @@ def pull_remote_branch_to_local():
         ui.note("没有检测到仅存在于远端的分支。", 'tip')
         return
 
-    print(f"  {ui.icon_slot(ui.UI['select'], '36')} 请选择要拉取到本地的远端分支：")
+    ui.section_heading("请选择要拉取到本地的远端分支：")
     idx = ui.select_one([f"{branch}  [远端]" for branch in remote_only])
     if idx is None:
         return False
 
     branch = remote_only[idx]
     remote = git_ops.get_default_remote()
-    print(f"\n  {ui.icon_slot('📥', '36')} 操作：{remote}/{branch} → 本地 {branch}")
+    ui.print_route(f"{remote}/{branch}", f"本地 {branch}")
     if not ui.confirm("确认拉取并切换到该分支？"):
         ui.note("已取消。", 'warn')
         return False

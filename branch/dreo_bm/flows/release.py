@@ -112,7 +112,7 @@ def find_release_merge_commit(release_ref, base):
 
 
 def merge_to_master():
-    ui.header("合并发布分支回 master（基线写入）", icon=ui.UI['release'])
+    ui.header("合并发布分支回 master（基线写入）")
     git_ops.refresh_remote_refs()
 
     release_branches = [b for b in git_ops.get_integration_branches() if b.startswith('release_')]
@@ -125,13 +125,13 @@ def merge_to_master():
         ui.note("未找到 master / main 分支。", 'error')
         return
 
-    print(f"  {ui.icon_slot(ui.UI['select'], '36')} 选择要合并到 [{base}] 的发布分支：")
+    ui.section_heading(f"选择要合并到 [{base}] 的发布分支：")
     idx = ui.select_one([git_ops.branch_display_name(branch) for branch in release_branches])
     if idx is None:
         return False
     release_branch = release_branches[idx]
 
-    print(f"\n  {ui.icon_slot(ui.UI['merge'], '36')} 操作：[{release_branch}] → [{base}]")
+    ui.print_route(release_branch, base)
     if not ui.confirm("确认执行？"):
         ui.note("已取消。", 'warn')
         return False
@@ -155,7 +155,7 @@ def merge_to_master():
     if merge.do_merge(release_ref, display_branch=release_branch):
         _, log, _ = git_ops.run_git('log', '--oneline', '-5')
         ui.note(f"[{release_branch}] 已成功合并到 {base}！", 'success')
-        print(f"\n  {ui.icon_slot(ui.UI['records'], '36')} 最近提交记录：")
+        ui.section_heading("最近提交记录：")
         ui.print_list(log.splitlines())
         tag_name = create_release_tag(release_branch, base)
         if not tag_name:
@@ -177,7 +177,7 @@ def merge_to_master():
             return True
 
         if related_features:
-            print(f"\n  {ui.icon_slot(ui.UI['delete'], '36')} 检测到 [{release_branch}] 关联以下开发分支：")
+            ui.section_heading(f"检测到 [{release_branch}] 关联以下开发分支：")
             ui.print_list([git_ops.format_branch_with_location(branch) for branch in related_features])
             if ui.confirm("是否立即删除这些关联开发分支？（本地 + 远端）"):
                 deleted = branch_ops.delete_named_branches(related_features, include_remote=True)
