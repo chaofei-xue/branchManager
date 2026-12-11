@@ -1,6 +1,7 @@
-"""菜单：创建开发分支。"""
+"""菜单：创建 / 查看开发分支。"""
 
 from dreo_bm import constants, git_ops, markers, merge, ui
+from dreo_bm.flows import integration
 
 
 # ─── 功能 1：创建开发分支 ─────────────────────────────────────────
@@ -98,3 +99,54 @@ def create_feature_branch():
         )
     else:
         ui.note(f"创建分支失败: {err}", 'error')
+
+
+# ─── 功能 1.2：查看开发分支 ──────────────────────────────────────
+
+def view_feature_branch():
+    """查看开发分支的描述（最新 [DREO-DESC]）与集成了它的集成分支（[DREO-MERGE] 记录）。"""
+    ui.header("查看开发分支")
+    git_ops.refresh_remote_refs()
+
+    local_branches = set(git_ops.get_local_branches())
+    remote_branches = set(git_ops.get_remote_branches())
+    feature_branches = git_ops.sort_branches_by_date([
+        b for b in local_branches | remote_branches if git_ops.is_managed_feature_branch(b)
+    ], limit=None)
+    if not feature_branches:
+        ui.note("没有找到开发分支（feature_ / bugfix_）。", 'error')
+        return
+
+    ui.section_heading("请选择要查看的开发分支：")
+    idx = ui.select_one([
+        f"{branch}  [远端]" if branch not in local_branches else branch
+        for branch in feature_branches
+    ])
+    if idx is None:
+        return False
+    branch = feature_branches[idx]
+
+    desc_ref, unpushed = integration.view_description_ref(branch, local_branches, remote_branches)
+    description = markers.get_ref_description(desc_ref)
+    # 与主菜单状态栏一致：只显示仍存在（本地或远端）的集成分支，按日期倒序
+    integration_to_features, feature_to_integrations = git_ops.get_integration_relationships()
+    related = set(feature_to_integrations.get(branch, []))
+    int_branches = [
+        b for b in git_ops.get_integration_branches(local_branches, remote_branches, integration_to_features)
+        if b in related
+    ]
+
+    print()
+    integration.branch_row(branch, f"  {ui.accent('▎')} {ui.muted('开发分支:')} ",
+                           local_branches, remote_branches, prominent=True)
+    print(f"    {ui.muted('描述:')}     {description or ui.muted('未记录描述')}")
+    if unpushed:
+        ui.note(f"本地有 {unpushed} 个提交未推送到远端，以下内容按本地显示。", 'tip')
+
+    if int_branches:
+        ui.section_heading(f"所属集成分支（{len(int_branches)}）:")
+        for int_branch in int_branches:
+            integration.branch_row(int_branch, f"    {ui.muted('-')} ", local_branches, remote_branches)
+    else:
+        print(f"\n    {ui.muted('所属集成分支: 尚未被任何集成分支集成')}")
+    return True

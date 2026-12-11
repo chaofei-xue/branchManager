@@ -178,11 +178,11 @@ def _glyph_widths(text):
     for char in _ANSI_RE.sub('', text):
         width = _char_width(char)
         if widths and (joined or width == 0 or '\U0001F3FB' <= char <= '\U0001F3FF'):
-            if char == '️':
+            if char == '\ufe0f':
                 widths[-1] = 2  # VS16：按 emoji 样式显示，占两列
         else:
             widths.append(width)
-        joined = char == '‍'
+        joined = char == '\u200d'
     return widths
 
 
@@ -473,6 +473,8 @@ def print_menu(heading, items, back_label):
     - note: 在该项下方显示的说明
     """
     section_heading(heading)
+    digits = len(str(len(items)))
+    indent = ' ' * (digits + 8)  # 与编号后的名称对齐
     for number, item in enumerate(items, 1):
         label = item[0]
         options = item[2] if len(item) > 2 else {}
@@ -483,16 +485,16 @@ def print_menu(heading, items, back_label):
         if detail:
             detail = muted(detail.rstrip('）'))
             spacing = max(2, 22 - display_width(name))
-            if 7 + display_width(name) + spacing + display_width(detail) <= content_width():
+            if len(indent) - 2 + display_width(name) + spacing + display_width(detail) <= content_width():
                 row += ' ' * spacing + detail
             else:
-                row += '\n         ' + detail
-        print_option(number, row, 'warn' if options.get('warn') else 'number')
+                row += '\n' + indent + detail
+        print_option(number, row, 'warn' if options.get('warn') else 'number', digits=digits)
         if options.get('note'):
-            print(f"         {muted(options['note'])}")
+            print(f"{indent}{muted(options['note'])}")
     print()
     sep()
-    paired_line(f"  {muted('[0]')}  {back_label}", muted('输入编号后按回车'))
+    paired_line(f"  {muted('[0]'.ljust(digits + 2))}  {back_label}", muted('输入编号后按回车'))
 
 
 def page_window(options, page, page_size=PAGE_SIZE):

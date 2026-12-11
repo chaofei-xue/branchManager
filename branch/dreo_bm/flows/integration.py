@@ -401,7 +401,7 @@ def update_integration_branch():
 
 # ─── 功能 2.4：查看集成分支 ──────────────────────────────────────
 
-def _view_description_ref(int_branch, local_branches, remote_branches):
+def view_description_ref(int_branch, local_branches, remote_branches):
     """选择读取描述的引用，返回 (引用, 本地未推送的提交数)。
 
     开发分支列表来自 git log --all，包含本地未推送的追踪提交；描述也要读同一份历史，
@@ -418,6 +418,18 @@ def _view_description_ref(int_branch, local_branches, remote_branches):
         return remote_ref, 0
     _, ahead, _ = git_ops.run_git('rev-list', '--count', f'{remote_ref}..{int_branch}')
     return int_branch, int(ahead) if ahead.isdigit() else 0
+
+
+def branch_row(branch, prefix, local_branches, remote_branches, prominent=False):
+    """打印一行分支名，行尾标注本地 / 远端位置；放不下时位置换到下一行。"""
+    formatted = git_ops.format_branch_with_sets(branch, local_branches, remote_branches)
+    location = ui.muted(formatted[len(branch):].strip())
+    name = ui.branch_badge(branch) if prominent else branch
+    left = f"{prefix}{name}"
+    if ui.display_width(left) + 2 + ui.display_width(location) <= ui.content_width() + 2:
+        print(f"{left}  {location}")
+    else:
+        print(f"{left}\n      {location}")
 
 
 def view_integration_branch():
@@ -442,22 +454,13 @@ def view_integration_branch():
         return False
     int_branch = int_branches[idx]
 
-    desc_ref, unpushed = _view_description_ref(int_branch, local_branches, remote_branches)
+    desc_ref, unpushed = view_description_ref(int_branch, local_branches, remote_branches)
     description = markers.get_ref_description(desc_ref)
     features = get_merged_feature_branches(int_branch)
 
-    def branch_row(branch, prefix, prominent=False):
-        formatted = git_ops.format_branch_with_sets(branch, local_branches, remote_branches)
-        location = ui.muted(formatted[len(branch):].strip())
-        name = ui.branch_badge(branch) if prominent else branch
-        left = f"{prefix}{name}"
-        if ui.display_width(left) + 2 + ui.display_width(location) <= ui.content_width() + 2:
-            print(f"{left}  {location}")
-        else:
-            print(f"{left}\n      {location}")
-
     print()
-    branch_row(int_branch, f"  {ui.accent('▎')} {ui.muted('集成分支:')} ", prominent=True)
+    branch_row(int_branch, f"  {ui.accent('▎')} {ui.muted('集成分支:')} ",
+               local_branches, remote_branches, prominent=True)
     print(f"    {ui.muted('描述:')}     {description or ui.muted('未记录描述')}")
     if unpushed:
         ui.note(f"本地有 {unpushed} 个提交未推送到远端，以下内容按本地显示。", 'tip')
@@ -465,7 +468,7 @@ def view_integration_branch():
     if features:
         ui.section_heading(f"已集成开发分支（{len(features)}）:")
         for branch in features:
-            branch_row(branch, f"    {ui.muted('-')} ")
+            branch_row(branch, f"    {ui.muted('-')} ", local_branches, remote_branches)
     else:
         print(f"\n    {ui.muted('已集成开发分支: 未记录已集成的开发分支')}")
     return True

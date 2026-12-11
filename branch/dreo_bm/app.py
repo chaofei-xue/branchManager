@@ -73,15 +73,6 @@ def run_submenu(title, items, heading):
             ui.note(f"无效输入，请输入 0-{len(items)}。", 'warn')
 
 
-def menu_integration():
-    return run_submenu("集成分支管理", [
-        ("创建集成分支",                   integration.create_integration_branch),
-        ("更新集成分支（同步已集成分支新提交）", integration.update_integration_branch),
-        ("添加新的开发分支到集成分支",        integration.add_branches_to_integration),
-        ("查看集成分支（描述与已集成的开发分支）", integration.view_integration_branch),
-    ], heading="可用操作")
-
-
 def menu_delete():
     return run_submenu("删除分支", [
         ("仅本地",       lambda: branch_ops.delete_branches(include_remote=False),
@@ -102,14 +93,18 @@ def main():
     branch_ops.prompt_merge_master_for_behind_feature_branch()
 
     main_items = [
-        ("创建开发分支（feature / bugfix）", feature.create_feature_branch, {'group': '分支工作'}),
-        ("集成分支管理（测试 / 生产）",      menu_integration),
-        ("拉取远端分支到本地",               branch_ops.pull_remote_branch_to_local),
-        ("合并 master 到当前分支",           branch_ops.merge_master_to_current, {'group': '合并'}),
-        ("合并集成分支到 master",            release.merge_to_master),
-        ("更新脚本",                        self_update.update_script_menu, {'group': '工具'}),
-        ("生成分支处理报告",                 report.generate_branch_report_menu),
-        ("删除分支",                        menu_delete, {'warn': True}),
+        ("创建开发分支（feature / bugfix）",       feature.create_feature_branch, {'group': '开发分支'}),
+        ("查看开发分支（描述与所属集成分支）",       feature.view_feature_branch),
+        ("创建集成分支",                           integration.create_integration_branch, {'group': '集成分支'}),
+        ("添加新的开发分支到集成分支",              integration.add_branches_to_integration),
+        ("更新集成分支（同步已集成分支新提交）",     integration.update_integration_branch),
+        ("查看集成分支（描述与已集成的开发分支）",   integration.view_integration_branch),
+        ("合并 release 分支到 master",             release.merge_to_master),
+        ("合并 master 到当前分支",                 branch_ops.merge_master_to_current, {'group': '通用'}),
+        ("拉取远端分支到本地",                     branch_ops.pull_remote_branch_to_local),
+        ("删除分支",                              menu_delete, {'warn': True}),
+        ("生成分支处理报告",                       report.generate_branch_report_menu, {'group': '工具'}),
+        ("更新脚本",                              self_update.update_script_menu),
     ]
 
     while True:

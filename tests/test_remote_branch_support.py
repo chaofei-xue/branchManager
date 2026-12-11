@@ -221,6 +221,49 @@ class RemoteBranchSupportTest(unittest.TestCase):
         self.assertIn("描述:     未记录描述", output)
         self.assertIn("已集成开发分支: 未记录已集成的开发分支", output)
 
+    def test_view_feature_branch_shows_description_and_integrations(self) -> None:
+        feature = f"feature_viewa_{TEST_DATE}"
+        kept = f"dev_1.0.0_keep_{TEST_DATE}"
+        deleted = f"dev_1.0.0_gone_{TEST_DATE}"
+        run_flow(self.repo, bm.create_feature_branch, ["1", "viewa", "登录开发", "y"])
+        git(self.repo, "checkout", "master")
+        self.tag_version("1.0.0")
+        run_flow(self.repo, bm.create_integration_branch, ["1", "keep", "all", "y", "y"])
+        git(self.repo, "checkout", "master")
+        run_flow(self.repo, bm.create_integration_branch, ["1", "gone", "all", "y", "y"])
+        git(self.repo, "checkout", "master")
+        # 被删除的集成分支在 git log --all 中已不可达，另起分支保留其追踪提交，确保记录仍能扫描到
+        git(self.repo, "branch", "keep_record", deleted)
+        git(self.repo, "branch", "-D", deleted)
+        git(self.repo, "push", "origin", "--delete", deleted)
+
+        result, output = run_flow(self.repo, bm.view_feature_branch, ["1"])
+
+        self.assertTrue(result)
+        self.assertIn(f"开发分支: {feature}  [本地 + 远端]", output)
+        self.assertIn("描述:     登录开发", output)
+        self.assertIn("所属集成分支（1）:", output)
+        self.assertIn(f"- {kept}  [本地 + 远端]", output)
+        self.assertNotIn(deleted, output)
+
+    def test_view_feature_branch_without_integrations(self) -> None:
+        feature = f"feature_lonely_{TEST_DATE}"
+        run_flow(self.repo, bm.create_feature_branch, ["1", "lonely", "独立开发", "n"])
+        git(self.repo, "checkout", "master")
+
+        result, output = run_flow(self.repo, bm.view_feature_branch, ["1"])
+
+        self.assertTrue(result)
+        self.assertIn(f"开发分支: {feature}  [仅本地]", output)
+        self.assertIn("描述:     独立开发", output)
+        self.assertIn("所属集成分支: 尚未被任何集成分支集成", output)
+
+    def test_view_feature_branch_without_feature_branches(self) -> None:
+        result, output = run_flow(self.repo, bm.view_feature_branch, [])
+
+        self.assertIsNone(result)
+        self.assertIn("没有找到开发分支", output)
+
     def test_view_integration_branch_without_integration_branches(self) -> None:
         result, output = run_flow(self.repo, bm.view_integration_branch, [])
 
